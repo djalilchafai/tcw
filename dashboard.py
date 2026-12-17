@@ -290,7 +290,7 @@ def recent_section(recent):
     if proposals is None:
         note = f"Proposals are unavailable now (GitHub limit?); see the {pulls}."
     else:
-        note = f"{len(proposals)} roadmap{"" if len(proposals) == 1 else "s"} proposed in all areas; see also the {pulls}."
+        note = f"{len(proposals)} roadmap{'' if len(proposals) == 1 else 's'} proposed in all areas; see also the {pulls}."
     return f"""<section id="recent" class="panel recent-section">
 <div class="panel-top"><h2>New roadmaps in my categories</h2>
 <div class="personal-totals"><span class="evidence">Last {RECENT_DAYS} days</span></div></div>
