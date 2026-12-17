@@ -2,6 +2,7 @@
 """Build a public Tau Ceti dashboard or a private roadmap watchlist."""
 
 import argparse
+from collections import Counter
 from datetime import date, timedelta
 import json
 import os
@@ -13,6 +14,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from urllib.error import URLError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from dashboard import render
@@ -29,6 +31,10 @@ LAYER_STATES = ("done", "partial", "untouched", "unassessed")
 STATUSES = ("planned", "in_progress", "in_review", "blocked", "done", "closed")
 PR_STATES = ("draft", "open", "merged", "closed")
 PR_API = "https://api.github.com/repos/TauCetiProject/TauCetiRoadmap/pulls"
+SEARCH_API = "https://api.github.com/search/issues"
+# Open pull requests whose title mentions a roadmap but that do not propose one.
+NOT_PROPOSAL = re.compile(r"^(progress:|meta:|ci:|chore:|fix:|review|apply|remove|close|record|specify|rename|move)"
+                          r"|roadmap ids|roadmaps\b", re.IGNORECASE)
 UPSTREAM_PATH = re.compile(r"(?:TauCetiRoadmap|Completed)/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*")
 ROADMAP_FIELDS = (
     "roadmaps", "completed_roadmaps", "layers", "completed_layers",
@@ -285,6 +291,25 @@ def recent_roadmaps(progress, first, categories, exclude, today, days=RECENT_DAY
     return sorted(result, key=lambda item: (item["date"], item["title"]), reverse=True)
 
 
+def roadmap_proposals(items, exclude=()):
+    """Open pull requests that propose a roadmap, newest first, from a GitHub search."""
+    result = []
+    for item in items:
+        title = item["title"].strip()
+        if "roadmap" not in title.lower() or NOT_PROPOSAL.search(title) or item["number"] in exclude:
+            continue
+        result.append({"number": item["number"], "title": title, "date": item["created_at"][:10],
+                       "url": item["html_url"]})
+    return sorted(result, key=lambda item: (item["date"], item["number"]), reverse=True)
+
+
+def open_proposals(today, exclude=(), days=RECENT_DAYS):
+    since = (today - timedelta(days=days)).isoformat()
+    query = f"repo:TauCetiProject/TauCetiRoadmap is:pr is:open in:title roadmap created:>={since}"
+    found = get_json(f"{SEARCH_API}?{urlencode({'q': query, 'per_page': 100})}")
+    return roadmap_proposals(found["items"], exclude)
+
+
 def private_dir(directory):
     resolved = directory.resolve()
     if resolved == ROOT or ROOT in resolved.parents:
@@ -400,11 +425,20 @@ def site_job(config, settings, offline, seed):
     if "progress" in keep and entries is not None:
         categories = {entry["category"][0] for entry in entries if entry.get("category")} | {code for code, _ in areas}
         mine = {roadmap_slug(entry["upstream"]) for entry in entries if entry["upstream"]}
+        numbers = {pr["number"] for entry in entries for pr in entry.get("submissions", ())}
         try:
             first = roadmap_first_dates(cache_dir() / "TauCetiRoadmap.git")
-            recent = (sorted(categories), recent_roadmaps(keep["progress"], first, categories, mine, date.today()))
+            # The category of most of my roadmaps first.
+            weight = Counter(entry["category"][0] for entry in entries if entry.get("category"))
+            recent = {"categories": sorted(categories, key=lambda code: (-weight[code], code)), "proposals": None,
+                      "merged": recent_roadmaps(keep["progress"], first, categories, mine, date.today())}
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
             print(f"tcw: recent roadmaps unavailable: {exc}", file=sys.stderr)
+        if recent is not None:
+            try:
+                recent["proposals"] = open_proposals(date.today(), numbers)
+            except (OSError, URLError, ValueError, KeyError, TypeError) as exc:
+                print(f"tcw: open proposals unavailable: {exc}", file=sys.stderr)
     if update_personal and entries is not None:
         try:
             write_dashboard(personal, sources, entries, changes, True, areas, recent)

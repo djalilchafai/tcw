@@ -155,6 +155,30 @@ class TCWTests(unittest.TestCase):
         self.assertEqual([item["id"] for item in recent], ["TauCetiRoadmap/NewPR"])
         self.assertEqual((recent[0]["done"], recent[0]["partial"], recent[0]["layers"]), (1, 1, 2))
 
+    def test_open_proposals_are_selected_by_title(self):
+        def pr(number, title):
+            return {"number": number, "title": title, "created_at": f"2026-12-{number:02d}T10:00:00Z",
+                    "html_url": f"https://github.com/x/{number}"}
+        items = [pr(10, "Add roadmap for hyperbolic groups"), pr(11, "progress: Topic report for 2026-12-11"),
+                 pr(12, "Remove four roadmaps on lattice models"), pr(13, "MarkovProcesses: new roadmap"),
+                 pr(14, "SelfAffineCarpets: roadmap for carpets"), pr(15, "CI: cache compiled roadmaps")]
+        found = tcw.roadmap_proposals(items, exclude={13})
+        self.assertEqual([item["number"] for item in found], [14, 10])
+        self.assertEqual(found[0]["date"], "2026-12-14")
+
+    def test_recent_section_groups_by_category(self):
+        from dashboard import recent_section
+        item = {"id": "TauCetiRoadmap/New", "title": "new <topic>", "arxiv": "math.PR", "date": "2026-12-15",
+                "layers": 2, "done": 1, "partial": 0, "unassessed": 0}
+        html = recent_section({"categories": ["math.MG", "math.PR"], "merged": [item], "proposals": None})
+        self.assertIn("1 new", html)
+        self.assertIn("New &lt;topic&gt;", html)
+        self.assertIn("structure.html?area=math.MG", html)
+        self.assertIn("unavailable now", html)
+        html = recent_section({"categories": ["math.PR"], "merged": [], "proposals": [
+            {"number": 7, "title": "Add roadmap", "date": "2026-12-16", "url": "https://github.com/x/7"}]})
+        self.assertIn("1 open proposal<", html)
+
     def test_first_dates_come_from_readme_additions(self):
         import subprocess
         with tempfile.TemporaryDirectory() as work:

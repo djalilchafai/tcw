@@ -22,9 +22,8 @@ PROJECT = "https://taucetiproject.org"
 GH = "https://github.com/TauCetiProject"
 REPO = "https://github.com/djalilchafai/tcw"
 RECENT_DAYS = 14
-RECENT_LIMIT = 12
-PROPOSALS = ("https://github.com/TauCetiProject/TauCetiRoadmap/pulls?q="
-             + quote("is:pr is:open roadmap in:title -progress"))
+RECENT_PREVIEW = 3
+PROPOSALS = "https://github.com/TauCetiProject/TauCetiRoadmap/pulls"
 STATUS = {
     "planned": ("Planned", "neutral"),
     "in_progress": ("In progress", "cyan"),
@@ -42,8 +41,9 @@ PR_STATUS = {
 ROADMAP_PULLS = f"{GH}/TauCetiRoadmap/pull"
 
 
-def link(url, label):
-    return f'<a href="{escape(url, quote=True)}">{escape(label)}</a>'
+def link(url, label, css=""):
+    attribute = f' class="{css}"' if css else ""
+    return f'<a{attribute} href="{escape(url, quote=True)}">{escape(label)}</a>'
 
 
 def dated(day):
@@ -187,39 +187,49 @@ def details_panel(entry):
     return f'<details class="rm-details"><summary>{summary}</summary>{"".join(parts)}</details>'
 
 
+def recent_row(item):
+    url = f"{GH}/TauCetiRoadmap/blob/main/{quote(item['id'])}/README.md"
+    title = item["title"][:1].upper() + item["title"][1:]
+    if item["unassessed"] == item["layers"]:
+        state = f'{item["layers"]} layers · not yet assessed'
+    else:
+        state = f'{round(100 * item["done"] / item["layers"])}% · {item["done"]}/{item["layers"]} done'
+        if item["partial"]:
+            state += f' · {item["partial"]} partial'
+    return (f'<li><span class="recent-date">{dated(item["date"])}</span>'
+            f'{link(url, title)}<span class="muted">{state}</span></li>')
+
+
 def recent_section(recent):
-    if recent is None:
+    if not recent or not recent["categories"]:
         return ""
-    categories, items = recent
-    if not categories:
-        return ""
-    counts = Counter(item["arxiv"] for item in items)
-    per_category = " · ".join(
-        link(f"{PROJECT}/structure.html?area={quote(code)}", f"{code} {counts[code]}") for code in categories)
-    rows = []
-    for item in items:
-        url = f"{GH}/TauCetiRoadmap/blob/main/{quote(item['id'])}/README.md"
-        title = item["title"][:1].upper() + item["title"][1:]
-        if item["unassessed"] == item["layers"]:
-            state = f'{item["layers"]} layers · not yet assessed'
-        else:
-            state = f'{round(100 * item["done"] / item["layers"])}% · {item["done"]}/{item["layers"]} done'
-            if item["partial"]:
-                state += f' · {item["partial"]} partial'
-        rows.append(f'<li><span class="recent-date">{dated(item["date"])}</span>'
-                    f'<a class="category" href="{PROJECT}/structure.html?area={quote(item["arxiv"])}">{escape(item["arxiv"])}</a>'
-                    f'{link(url, title)}<span class="muted">{state}</span></li>')
-    more = ""
-    if len(rows) > RECENT_LIMIT:
-        more = (f'<details class="recent-more"><summary>Show {len(rows) - RECENT_LIMIT} more</summary>'
-                f'<ul class="recent-list">{"".join(rows[RECENT_LIMIT:])}</ul></details>')
-        rows = rows[:RECENT_LIMIT]
-    proposals = link(PROPOSALS, "Open roadmap proposals, all areas ↗")
+    groups = []
+    for code in recent["categories"]:
+        items = [item for item in recent["merged"] if item["arxiv"] == code]
+        board = link(f"{PROJECT}/structure.html?area={quote(code)}", code, "category")
+        if not items:
+            groups.append(f'<p class="recent-group">{board} <span class="muted">none</span></p>')
+            continue
+        latest = ", ".join(escape(item["title"][:1].upper() + item["title"][1:]) for item in items[:RECENT_PREVIEW])
+        more = "…" if len(items) > RECENT_PREVIEW else ""
+        groups.append(f'<details class="recent-group"><summary>{board} <strong>{len(items)} new</strong> '
+                      f'<span class="muted">· latest: {latest}{more}</span></summary>'
+                      f'<ul class="recent-list">{"".join(recent_row(item) for item in items)}</ul></details>')
+    proposals = recent.get("proposals")
+    search = link(PROPOSALS, "all open pull requests ↗")
+    if proposals is None:
+        groups.append(f'<p class="recent-group muted">Open proposals: unavailable now, see {search}.</p>')
+    else:
+        rows = "".join(f'<li><span class="recent-date">{dated(item["date"])}</span>'
+                       f'{link(item["url"], item["title"])}<span class="muted">#{item["number"]}</span></li>'
+                       for item in proposals)
+        groups.append(f'<details class="recent-group"><summary><strong>{len(proposals)} open proposal{"" if len(proposals) == 1 else "s"}</strong> '
+                      f'<span class="muted">in all areas: a roadmap gets its category when merged</span></summary>'
+                      f'<ul class="recent-list">{rows}</ul><p class="muted">Selected by title; see also {search}.</p></details>')
     return f"""<section id="recent" class="panel recent-section">
 <div class="panel-top"><h2>New roadmaps in my categories</h2>
-<div class="personal-totals"><span class="evidence">Last {RECENT_DAYS} days, by date of merge:</span> {per_category}</div></div>
-<ul class="recent-list">{"".join(rows) or '<li class="muted">None in this period.</li>'}</ul>
-{more}<p class="muted">Proposals not yet merged have no category yet. {proposals}</p>
+<div class="personal-totals"><span class="evidence">Last {RECENT_DAYS} days. Merged roadmaps are dated by the commit adding their README.</span></div></div>
+{"".join(groups)}
 </section>"""
 
 
