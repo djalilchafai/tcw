@@ -82,6 +82,14 @@ independently using upstream feeds and GitHub. Add the entry from
 [crontab.example](crontab.example) to schedule that command in the cron daemon’s
 local timezone.
 
+If Apache serves a separate document root, set `TCW_PUBLISH_ROOT` to that root
+in the cron entry. Each successful public build copies only the public
+`tcw/index.html` there. To publish an existing build immediately:
+
+```sh
+TCW_PUBLISH_ROOT=/var/www/example/htdocs ./tcw-cron.sh /path/to/website-root --publish-only
+```
+
 ## Checks
 
 ```sh
