@@ -2,14 +2,17 @@
 
 TCW builds a static dashboard for [Tau Ceti](https://github.com/TauCetiProject/TauCeti),
 a Lean 4 mathematics library downstream of Mathlib. It puts the roadmaps you
-follow first, with their formalization percentage, main arXiv category, PRs and
-latest layer change, then the library's theorem, definition and instance counts,
-recent growth and roadmap coverage.
+follow first, with their formalization percentage, main arXiv category, PRs,
+latest layer change and, on demand, Tau Ceti's status summary, layers, next steps
+and library activity. It then lists the roadmaps merged in the last 14 days in
+your categories, and the library's counts, growth and roadmap coverage.
 
 ![TCW dashboard built offline from the fictional example settings](docs/screenshot.png)
 
-TCW requires Python 3.9 or later on a Unix-like system. It uses only the
-standard library. It is independent of the Tau Ceti project and released under
+TCW requires Python 3.9 or later on a Unix-like system and uses only the
+standard library. The list of new roadmaps also needs `git`: TCW dates each
+roadmap by the commit adding its README, in a blobless clone of TauCetiRoadmap
+kept in `~/.cache/tcw` (about 10 MB, updated on each run). It is independent of the Tau Ceti project and released under
 the [MIT licence](LICENSE).
 
 ## Local settings
@@ -47,7 +50,9 @@ Each roadmap needs a `title` and either a `status` (`planned`, `in_progress`,
 The public page shows titles, statuses, due dates, PRs and upstream data. The
 formalization percentage is the share of the roadmap's layers that Tau Ceti
 reports done, following its [reporting methodology](https://taucetiproject.org/structure.html#how-to-read-this-board).
-Assessments can lag the code. If GitHub refuses a request, for example over its
+Assessments can lag the code. Your categories are those of your roadmaps and
+of `areas`. Proposals that are not merged yet have no category, so TCW only links
+to them. If GitHub refuses a request, for example over its
 anonymous rate limit, TCW keeps the PR states saved in the settings and says so.
 
 ## Installation

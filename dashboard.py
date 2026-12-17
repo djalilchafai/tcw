@@ -4,6 +4,7 @@ import base64
 from collections import Counter
 from datetime import date
 from html import escape
+import re
 from pathlib import Path
 from urllib.parse import quote
 
@@ -20,6 +21,10 @@ FAVICON_LINK = favicon_link()
 PROJECT = "https://taucetiproject.org"
 GH = "https://github.com/TauCetiProject"
 REPO = "https://github.com/djalilchafai/tcw"
+RECENT_DAYS = 14
+RECENT_LIMIT = 12
+PROPOSALS = ("https://github.com/TauCetiProject/TauCetiRoadmap/pulls?q="
+             + quote("is:pr is:open roadmap in:title -progress"))
 STATUS = {
     "planned": ("Planned", "neutral"),
     "in_progress": ("In progress", "cyan"),
@@ -152,6 +157,72 @@ def category_link(entry):
             f'aria-label="{tip}">{escape(code)}</a>')
 
 
+def inline(text):
+    """Escape upstream text and show its `code` spans."""
+    return re.sub(r"`([^`]+)`", r"<code>\1</code>", escape(text))
+
+
+LAYER_STATE = {"done": "lime", "partial": "purple", "untouched": "neutral", "unassessed": "muted"}
+
+
+def details_panel(entry):
+    detail = entry.get("detail")
+    if not detail:
+        return ""
+    layers = "".join(f'<li class="{LAYER_STATE.get(state, "muted")}" title="{escape(state, quote=True)}">'
+                     f'{inline(name)}</li>' for name, state in detail["layers"])
+    parts = []
+    if detail["glance"]:
+        report = f' <span class="muted">· report {dated(detail["report"])}</span>' if detail["report"] else ""
+        parts.append(f'<p>{inline(detail["glance"])}{report}</p>')
+    if layers:
+        parts.append(f'<ol class="layer-list">{layers}</ol>')
+    if detail["frontier"]:
+        parts.append('<p><strong>Next steps</strong> ' + " · ".join(inline(name) for name in detail["frontier"]) + "</p>")
+    activity = detail["activity"]
+    if activity and activity.get("total"):
+        last = f' · last {dated(activity["last"][:10])}' if activity.get("last") else ""
+        parts.append(f'<p><strong>Library PRs</strong> {activity["total"]:,} ({activity.get("open") or 0} open){last}</p>')
+    summary = "Status, layers and next steps"
+    return f'<details class="rm-details"><summary>{summary}</summary>{"".join(parts)}</details>'
+
+
+def recent_section(recent):
+    if recent is None:
+        return ""
+    categories, items = recent
+    if not categories:
+        return ""
+    counts = Counter(item["arxiv"] for item in items)
+    per_category = " · ".join(
+        link(f"{PROJECT}/structure.html?area={quote(code)}", f"{code} {counts[code]}") for code in categories)
+    rows = []
+    for item in items:
+        url = f"{GH}/TauCetiRoadmap/blob/main/{quote(item['id'])}/README.md"
+        title = item["title"][:1].upper() + item["title"][1:]
+        if item["unassessed"] == item["layers"]:
+            state = f'{item["layers"]} layers · not yet assessed'
+        else:
+            state = f'{round(100 * item["done"] / item["layers"])}% · {item["done"]}/{item["layers"]} done'
+            if item["partial"]:
+                state += f' · {item["partial"]} partial'
+        rows.append(f'<li><span class="recent-date">{dated(item["date"])}</span>'
+                    f'<a class="category" href="{PROJECT}/structure.html?area={quote(item["arxiv"])}">{escape(item["arxiv"])}</a>'
+                    f'{link(url, title)}<span class="muted">{state}</span></li>')
+    more = ""
+    if len(rows) > RECENT_LIMIT:
+        more = (f'<details class="recent-more"><summary>Show {len(rows) - RECENT_LIMIT} more</summary>'
+                f'<ul class="recent-list">{"".join(rows[RECENT_LIMIT:])}</ul></details>')
+        rows = rows[:RECENT_LIMIT]
+    proposals = link(PROPOSALS, "Open roadmap proposals, all areas ↗")
+    return f"""<section id="recent" class="panel recent-section">
+<div class="panel-top"><h2>New roadmaps in my categories</h2>
+<div class="personal-totals"><span class="evidence">Last {RECENT_DAYS} days, by date of merge:</span> {per_category}</div></div>
+<ul class="recent-list">{"".join(rows) or '<li class="muted">None in this period.</li>'}</ul>
+{more}<p class="muted">Proposals not yet merged have no category yet. {proposals}</p>
+</section>"""
+
+
 def personal_card(entry, changes, private=True):
     submissions = entry["submissions"]
     label, color = STATUS[entry["status"]] if entry["status"] else PR_STATUS[submissions[0]["state"]]
@@ -189,7 +260,7 @@ def personal_card(entry, changes, private=True):
 {formalization_note(entry)}
 <div class="rm-prs">{"".join(chips)}</div>
 {layer_change(entry["upstream"] if on_board else "", changes)}
-{extras}</article>"""
+{details_panel(entry)}{extras}</article>"""
 
 
 def area_links(areas):
@@ -222,7 +293,7 @@ Layers vary in size and assessments can lag the code.</p>
 </section>"""
 
 
-def render(data, entries, changes, live, private=True, areas=()):
+def render(data, entries, changes, live, private=True, areas=(), recent=None):
     """Show the roadmaps in entries first; a public page omits milestones, next actions and notes."""
     personal = "" if entries is None else personal_section(entries, changes, private, areas)
     personal_nav = "" if entries is None else '<a href="#personal">My roadmaps</a>'
@@ -267,6 +338,7 @@ def render(data, entries, changes, live, private=True, areas=()):
     </div>
   </section>
 {personal}
+{recent_section(recent)}
 {project_overview(data)}
 </main>
 <footer class="shell site-footer">

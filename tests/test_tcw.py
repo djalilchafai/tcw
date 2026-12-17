@@ -141,6 +141,38 @@ class TCWTests(unittest.TestCase):
         self.assertNotIn("formalization", entries[0])
         self.assertIn("version 99", "".join(str(c.args[0]) for c in err.write.call_args_list))
 
+    def test_recent_roadmaps_in_my_categories(self):
+        from datetime import date
+        progress = {"rows": [
+            {"id": "TauCetiRoadmap/NewPR", "title": "new probability", "arxiv": "math.PR", "states": ["done", "partial"]},
+            {"id": "TauCetiRoadmap/OldPR", "title": "old", "arxiv": "math.PR", "states": ["done"]},
+            {"id": "TauCetiRoadmap/NewNT", "title": "number theory", "arxiv": "math.NT", "states": ["done"]},
+            {"id": "TauCetiRoadmap/Mine", "title": "mine", "arxiv": "math.PR", "states": ["done"]},
+            {"id": "TauCetiRoadmap/NewPR/Part", "title": "part", "arxiv": "math.PR", "parent": "NewPR", "states": []},
+        ]}
+        first = {"NewPR": "2026-12-15", "OldPR": "2026-11-01", "NewNT": "2026-12-16", "Mine": "2026-12-16"}
+        recent = tcw.recent_roadmaps(progress, first, {"math.PR"}, {"Mine"}, date(2026, 12, 17))
+        self.assertEqual([item["id"] for item in recent], ["TauCetiRoadmap/NewPR"])
+        self.assertEqual((recent[0]["done"], recent[0]["partial"], recent[0]["layers"]), (1, 1, 2))
+
+    def test_first_dates_come_from_readme_additions(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as work:
+            origin = Path(work) / "origin"
+            (origin / "TauCetiRoadmap" / "Topic").mkdir(parents=True)
+            run = lambda *a, **k: subprocess.run(["git", "-C", str(origin), *a], check=True, capture_output=True, **k)
+            run("init", "-q", "-b", "main")
+            (origin / "TauCetiRoadmap" / "Topic" / "README.md").write_text("# Topic\n")
+            run("add", ".")
+            env = dict(os.environ, GIT_AUTHOR_DATE="2026-12-10T12:00:00", GIT_COMMITTER_DATE="2026-12-10T12:00:00",
+                       GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.org",
+                       GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.org")
+            run("commit", "-q", "-m", "add", env=env)
+            cache = Path(work) / "cache" / "TauCetiRoadmap.git"
+            with patch.object(tcw, "ROADMAP_REPO", str(origin)):
+                self.assertEqual(tcw.roadmap_first_dates(cache), {"Topic": "2026-12-10"})
+                self.assertEqual(tcw.roadmap_first_dates(cache), {"Topic": "2026-12-10"})
+
     def test_area_links_point_to_filtered_board(self):
         areas = tcw.load_areas({"areas": {"math.PR": "Probability"}})
         self.assertEqual(areas, [("math.PR", "Probability")])

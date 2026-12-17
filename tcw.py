@@ -2,12 +2,13 @@
 """Build a public Tau Ceti dashboard or a private roadmap watchlist."""
 
 import argparse
-from datetime import date
+from datetime import date, timedelta
 import json
 import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -22,6 +23,8 @@ LIBRARY_FEED = f"{PROJECT}/data/library-counts.json"
 ROADMAP_FEED = f"{PROJECT}/static/roadmap-completion.json"
 PROGRESS_FEED = f"{PROJECT}/static/progress.json"
 PROGRESS_SCHEMA = 3
+ROADMAP_REPO = "https://github.com/TauCetiProject/TauCetiRoadmap.git"
+RECENT_DAYS = 14
 LAYER_STATES = ("done", "partial", "untouched", "unassessed")
 STATUSES = ("planned", "in_progress", "in_review", "blocked", "done", "closed")
 PR_STATES = ("draft", "open", "merged", "closed")
@@ -206,7 +209,7 @@ def formalization(progress, entries):
     """Set each watched roadmap's layer states from the public progress feed."""
     if progress.get("schema_version") != PROGRESS_SCHEMA:
         raise ValueError(f"unsupported Tau Ceti progress feed version {progress.get('schema_version')!r}")
-    rows, categories = {}, {}
+    rows, categories, details = {}, {}, {}
     for row in progress["rows"]:
         category, _, slug = row["id"].partition("/")
         if category in ("TauCetiRoadmap", "Completed"):
@@ -216,10 +219,70 @@ def formalization(progress, entries):
             rows[slug] = {state: states.count(state) for state in LAYER_STATES} | {"layers": len(states)}
             if row.get("arxiv"):
                 categories[slug] = (row["arxiv"], row.get("topic") or row["arxiv"])
+            details[slug] = roadmap_details(row)
     for entry in entries:
         slug = roadmap_slug(entry["upstream"]) if entry["upstream"] else None
         entry["formalization"] = rows.get(slug)
         entry["category"] = categories.get(slug)
+        entry["detail"] = details.get(slug)
+
+
+def roadmap_details(row):
+    """Status summary, layers, next steps and library activity of one roadmap."""
+    status = row.get("status") or {}
+    activity = row.get("activity") or {}
+    names = row.get("layers") or row.get("layer_ids") or [f"Layer {n}" for n in range(1, len(row["states"]) + 1)]
+    return {
+        "glance": status.get("glance") or "",
+        "report": (status.get("ts") or "")[:10],
+        "frontier": [item["name"] for item in status.get("frontier") or [] if item.get("name")],
+        "layers": list(zip(names, row["states"])),
+        "activity": {key: activity.get(key) for key in ("total", "open", "last")} if activity else None,
+    }
+
+
+def cache_dir():
+    return xdg_dir("XDG_CACHE_HOME", ".cache") / "tcw"
+
+
+def roadmap_first_dates(cache):
+    """Date each roadmap by the commit adding its README, from a blobless clone of TauCetiRoadmap."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    def git(*args):
+        return subprocess.run(["git", *args], check=True, capture_output=True, text=True, timeout=300, env=env).stdout
+    if not (cache / "HEAD").is_file():
+        cache.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        git("clone", "-q", "--bare", "--filter=blob:none", "--single-branch", ROADMAP_REPO, str(cache))
+    else:
+        git("-C", str(cache), "fetch", "-q", "--filter=blob:none", "origin", "+refs/heads/main:refs/heads/main")
+    log = git("-C", str(cache), "log", "--diff-filter=A", "--format=C %as", "--name-only", "main", "--",
+              "TauCetiRoadmap/*/README.md", "Completed/*/README.md")
+    first, day = {}, ""
+    for line in log.splitlines():
+        if line.startswith("C "):
+            day = line[2:]
+        elif line.strip():
+            slug = line.split("/")[1]
+            first[slug] = min(day, first.get(slug, day))
+    return first
+
+
+def recent_roadmaps(progress, first, categories, exclude, today, days=RECENT_DAYS):
+    """Top-level roadmaps of these categories whose README appeared in the last days."""
+    cutoff = (today - timedelta(days=days)).isoformat()
+    result = []
+    for row in progress["rows"]:
+        kind, _, slug = row["id"].partition("/")
+        if (kind not in ("TauCetiRoadmap", "Completed") or row.get("parent")
+                or row.get("arxiv") not in categories or slug in exclude):
+            continue
+        day = first.get(slug)
+        if day and day >= cutoff:
+            states = row["states"]
+            result.append({"id": row["id"], "title": row.get("title") or slug, "arxiv": row["arxiv"],
+                           "date": day, "layers": len(states), "done": states.count("done"),
+                           "partial": states.count("partial"), "unassessed": states.count("unassessed")})
+    return sorted(result, key=lambda item: (item["date"], item["title"]), reverse=True)
 
 
 def private_dir(directory):
@@ -256,13 +319,18 @@ def read_public_data(live):
         return public_data(library.result(), report), report
 
 
-def prepare_entries(entries, report):
-    """Refresh linked PRs once and return the latest layer changes when the feeds are live."""
+def prepare_entries(entries, report, keep=None):
+    """Refresh linked PRs once and return the latest layer changes when the feeds are live.
+
+    When keep is a dict, the progress feed is stored in keep["progress"] for other sections."""
     if report is None:
         return None
     changes = last_layer_changes(report, entries)
     try:
-        formalization(get_json(PROGRESS_FEED), entries)
+        progress = get_json(PROGRESS_FEED)
+        formalization(progress, entries)
+        if keep is not None:
+            keep["progress"] = progress
     except (OSError, URLError, ValueError, KeyError, TypeError) as exc:
         # The per-roadmap feed is internal to the Tau Ceti site: report a change, keep the rest.
         print(f"tcw: formalization data unavailable: {exc}", file=sys.stderr)
@@ -285,9 +353,9 @@ def build_page(path, sources, entries=None, areas=()):
     print(path)
 
 
-def write_dashboard(path, sources, entries, changes, private, areas=()):
+def write_dashboard(path, sources, entries, changes, private, areas=(), recent=None):
     snapshot, report = sources
-    write_page(path, render(snapshot, entries, changes, report is not None, private, areas),
+    write_page(path, render(snapshot, entries, changes, report is not None, private, areas, recent),
                0o600 if private else 0o644)
     print(path)
 
@@ -316,27 +384,36 @@ def site_job(config, settings, offline, seed):
     if update_public or update_personal:
         sources = read_public_data(not (offline or seed))
     status = 0
-    entries = changes = None
+    entries = changes = recent = None
     areas = []
+    keep = {}
     if update_public or update_personal:
         try:
             areas = load_areas(settings)
             entries = load_settings(settings)
-            changes = prepare_entries(entries, sources[1])
+            changes = prepare_entries(entries, sources[1], keep)
         except (OSError, URLError, ValueError, KeyError, TypeError) as exc:
             # Keep the saved PR states if GitHub or the feeds fail.
             print(f"tcw roadmaps: {exc}", file=sys.stderr)
             changes = None
             status = 1
+    if "progress" in keep and entries is not None:
+        categories = {entry["category"][0] for entry in entries if entry.get("category")} | {code for code, _ in areas}
+        mine = {roadmap_slug(entry["upstream"]) for entry in entries if entry["upstream"]}
+        try:
+            first = roadmap_first_dates(cache_dir() / "TauCetiRoadmap.git")
+            recent = (sorted(categories), recent_roadmaps(keep["progress"], first, categories, mine, date.today()))
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+            print(f"tcw: recent roadmaps unavailable: {exc}", file=sys.stderr)
     if update_personal and entries is not None:
         try:
-            write_dashboard(personal, sources, entries, changes, True, areas)
+            write_dashboard(personal, sources, entries, changes, True, areas, recent)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f"tcw personal: {exc}", file=sys.stderr)
             status = 1
     try:
         if update_public:
-            write_dashboard(public, sources, entries, changes, False, areas)
+            write_dashboard(public, sources, entries, changes, False, areas, recent)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f"tcw public: {exc}", file=sys.stderr)
         status = 1
