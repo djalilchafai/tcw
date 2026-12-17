@@ -51,68 +51,6 @@ def dated(day):
     return f'<time datetime="{value.isoformat()}">{value:%d %b %Y}</time>'
 
 
-def metric(label, number, detail, color):
-    return f"""<article class="metric {color}">
-<span class="metric-label">{label}</span>
-<strong>{number:,}</strong>
-<span class="metric-detail">{detail}</span>
-</article>"""
-
-
-def theorem_chart(history):
-    peak = max((value for _, value in history), default=0) or 1
-    bars = []
-    for day, value in history:
-        label = f"{date.fromisoformat(day):%d %b %Y} · {value:,} theorems"
-        height = value / peak * 100
-        bars.append(f'<li tabindex="0" style="--height:{height:.2f}%" aria-label="{label}">'
-                    f'<span class="column"></span><span class="tooltip" aria-hidden="true">{label}</span></li>')
-    first, last = history[0][0], history[-1][0]
-    return (f'<ul class="chart" aria-label="Daily theorem counts, zero baseline">{"".join(bars)}</ul>'
-            f'<div class="chart-dates">{dated(first)}{dated(last)}</div>')
-
-
-def project_overview(data):
-    complete = data["completed_layers"]
-    total = data["layers"]
-    pending = data["unassessed_layers"]
-    assessed = total - complete - pending
-    width = max(total, 1)
-    library_date = dated(data["library_date"])
-    roadmap_date = dated(data["roadmap_date"])
-    return f"""
-<section aria-label="Project totals" class="metrics">
-{metric("Theorems", data["theorems"], f"As of {library_date}", "cyan")}
-{metric("Definitions", data["definitions"], f"As of {library_date}", "purple")}
-{metric("Instances", data["instances"], f"As of {library_date}", "lime")}
-{metric("Roadmaps", data["roadmaps"], f'{data["completed_roadmaps"]:,} archived as complete', "coral")}
-</section>
-<div class="panels">
-<section id="library" class="panel">
-  <div class="panel-top"><h2>Library growth</h2>{link(f"{PROJECT}/growth.html", "Upstream growth ↗")}</div>
-  <p>Theorems on the last reported days</p>
-  {theorem_chart(data["theorem_history"])}
-</section>
-<section id="roadmaps" class="panel">
-  <div class="panel-top"><h2>Roadmap coverage</h2>{link(f"{PROJECT}/structure.html", "Roadmap board ↗")}</div>
-  <p>Layer status as of {roadmap_date}</p>
-  <div class="layers-total"><strong>{complete:,}</strong> / {total:,} layers reported done</div>
-  <div class="coverage" aria-hidden="true">
-    <i class="done-layer" style="flex:{complete / width:.8f}"></i>
-    <i class="assessed-layer" style="flex:{assessed / width:.8f}"></i>
-    <i class="pending-layer" style="flex:{pending / width:.8f}"></i>
-  </div>
-  <dl class="legend">
-    <div><dt class="cyan">Reported done</dt><dd>{complete:,}</dd></div>
-    <div><dt class="purple">Assessed, still open</dt><dd>{assessed:,}</dd></div>
-    <div><dt class="neutral">Not yet assessed</dt><dd>{pending:,}</dd></div>
-  </dl>
-  <p class="methodology">{data["stale_assessments"]:,} assessments flagged stale by the source.
-  Layers vary in scope. These counts describe the upstream reports.</p>
-</section>
-</div>"""
-
-
 def upstream_url(path):
     return f"{GH}/TauCetiRoadmap/blob/main/{quote(path)}/README.md"
 
@@ -431,7 +369,6 @@ def render(data, entries, changes, live, private=True, areas=(), recent=None):
   </section>
 {personal}
 {recent_section(recent)}
-{project_overview(data)}
 </main>
 <footer class="shell site-footer">
   Data from Tau Ceti: {counts_feed} · {roadmap_feed} · Independent dashboard

@@ -321,7 +321,8 @@ class TCWTests(unittest.TestCase):
             self.assertEqual(tcw.main(["site", "--config", str(settings), "--offline"]), 0)
             page = (Path(work) / "htdocs" / "tcw" / "index.html").read_text(encoding="utf-8")
             self.assertIn("My watched roadmap", page)
-            self.assertLess(page.index('id="personal"'), page.index('id="library"'))
+            self.assertIn('id="personal"', page)
+            self.assertNotIn('id="library"', page)
             for secret in ("Secret next step", "Secret note", "Secret milestone", "Private view"):
                 self.assertNotIn(secret, page)
             personal = (private / "personal.html").read_text(encoding="utf-8")

@@ -9,8 +9,7 @@ status label (review, author, human approval, dependencies, scope check,
 maintainer hold), corrected by the latest AI review verdict for each roadmap it
 changes, and how many older pull requests wait for the same thing. A section then
 lists, in each of your categories, the roadmaps merged in the last 14 days and
-the roadmaps waiting in open pull requests, whatever their age. Last come the
-library's counts, growth and roadmap coverage.
+the roadmaps waiting in open pull requests, whatever their age.
 
 ![TCW dashboard built offline from the fictional example settings](docs/screenshot.png)
 
