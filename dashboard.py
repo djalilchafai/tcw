@@ -135,8 +135,11 @@ def formalization_note(entry):
     percent = round(100 * counts["done"] / total)
     details = [f'{counts["done"]}/{total} done']
     details += [f'{counts[state]} {state}' for state in ("partial", "unassessed") if counts[state]]
-    return (f'<div class="formalization"><strong>{percent}%</strong>'
-            f'<progress aria-label="Layers reported done" value="{counts["done"]}" max="{total}"></progress>'
+    rest = total - counts["done"] - counts["partial"]
+    bar = (f'<span class="layer-bar" aria-hidden="true"><i class="done" style="flex:{counts["done"]}"></i>'
+           f'<i class="partial" style="flex:{counts["partial"]}"></i><i class="rest" style="flex:{rest}"></i></span>')
+    label = escape(f'{percent}% of {total} layers reported done by Tau Ceti; {counts["partial"]} partial, not counted', quote=True)
+    return (f'<div class="formalization" title="{label}"><strong>{percent}%</strong>{bar}'
             f'<span>{" · ".join(details)}</span></div>')
 
 
@@ -213,6 +216,9 @@ def personal_section(entries, changes, private=True, areas=()):
 <div class="panel-top"><h2>{"Personal roadmaps" if private else "My roadmaps"}</h2>
 <div class="personal-totals">{private_pill}{totals}{evidence}{area_links(areas)}</div></div>
 <div class="roadmap-list">{rows or '<p>No roadmaps configured.</p>'}</div>
+<p class="formalization-legend">Formalization: share of the roadmap's layers that Tau Ceti reports
+<span class="key done"></span>done. <span class="key partial"></span>Partial layers are shown but not counted.
+Layers vary in size and assessments can lag the code.</p>
 </section>"""
 
 
@@ -241,7 +247,7 @@ def render(data, entries, changes, live, private=True, areas=()):
 <header class="site-header">
   <div class="shell header-layout">
     <a class="brand" href="#top"><span class="brand-icon" aria-hidden="true">τ</span> Tau Ceti Watch</a>
-    <nav aria-label="Dashboard"><a href="#library">Library</a><a href="{PROJECT}/structure.html">Roadmaps</a>{personal_nav}</nav>
+    <nav aria-label="Dashboard"><a href="{PROJECT}/structure.html">Roadmaps</a>{personal_nav}</nav>
     <a class="project-link" href="{GH}/TauCeti" aria-label="Tau Ceti on GitHub">Tau Ceti ↗</a>
     <a class="project-link repo-link" href="{REPO}" aria-label="TCW on GitHub">GitHub</a>
   </div>
