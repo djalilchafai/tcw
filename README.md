@@ -34,7 +34,6 @@ site/
 | `output_dir` | Public directory for `index.html`. A relative path is resolved from the settings file's directory, for example `../htdocs/tcw`. |
 | `areas` | Optional map of arXiv codes to labels, for example `{"math.PR": "Probability"}`, linked to the filtered Tau Ceti roadmap board. |
 | `roadmaps` | The roadmaps you follow, described below. |
-| `publish_dir` | Optional copy of `index.html` to a web root on the same machine. |
 
 Each roadmap needs a `title` and either a `status` (`planned`, `in_progress`,
 `in_review`, `blocked`, `done` or `closed`) or a list of `submissions`.

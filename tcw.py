@@ -285,33 +285,27 @@ def write_dashboard(path, sources, entries, changes, private, areas=()):
     print(path)
 
 
-def site_paths(settings, private):
-    paths = {}
-    for key in ("output_dir", "publish_dir"):
-        raw = text_field(settings, key, required=key == "output_dir")
-        if not raw:
-            continue
-        path = Path(raw).expanduser()
-        if not path.is_absolute():
-            path = private / path
-        if path.is_symlink():
-            raise ValueError(f"{key} must not be a symbolic link")
-        path = path.resolve()
-        for protected in (private, ROOT):
-            if path == protected or path in protected.parents or protected in path.parents:
-                raise ValueError(f"{key} must be separate from the private directory and checkout")
-        paths[key] = path / "index.html"
-    return paths["output_dir"], paths.get("publish_dir")
+def site_path(settings, private):
+    path = Path(text_field(settings, "output_dir", required=True)).expanduser()
+    if not path.is_absolute():
+        path = private / path
+    if path.is_symlink():
+        raise ValueError("output_dir must not be a symbolic link")
+    path = path.resolve()
+    for protected in (private, ROOT):
+        if path == protected or path in protected.parents or protected in path.parents:
+            raise ValueError("output_dir must be separate from the private directory and checkout")
+    return path / "index.html"
 
 
-def site_job(config, settings, offline, publish_only, seed):
+def site_job(config, settings, offline, seed):
     private = private_dir(config.parent)
-    public, mirror = site_paths(settings, private)
+    public = site_path(settings, private)
     personal = private / "personal.html"
     if personal == config:
         raise ValueError("the personal config cannot be the dashboard output file")
-    update_public = not publish_only and (not seed or not public.is_file())
-    update_personal = not publish_only and (not seed or not personal.is_file())
+    update_public = not seed or not public.is_file()
+    update_personal = not seed or not personal.is_file()
     if update_public or update_personal:
         sources = read_public_data(not (offline or seed))
     status = 0
@@ -336,13 +330,6 @@ def site_job(config, settings, offline, publish_only, seed):
     try:
         if update_public:
             write_dashboard(public, sources, entries, changes, False, areas)
-        if mirror is not None and mirror != public:
-            write_page(mirror, public.read_text(encoding="utf-8"), 0o644)
-            print(mirror)
-        elif publish_only:
-            if not public.is_file():
-                raise ValueError(f"public dashboard does not exist: {public}")
-            print(public)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f"tcw public: {exc}", file=sys.stderr)
         status = 1
@@ -365,7 +352,6 @@ def main(argv=None):
     site.add_argument("--config", type=Path, required=True, help="private site settings file")
     site_mode = site.add_mutually_exclusive_group()
     site_mode.add_argument("--offline", action="store_true", help="rebuild both pages from local data")
-    site_mode.add_argument("--publish-only", action="store_true", help="publish the existing public page")
     site_mode.add_argument("--seed", action="store_true", help="build missing pages offline and publish")
     args = parser.parse_args(argv)
     if args.mode is None:
@@ -378,7 +364,7 @@ def main(argv=None):
             config = args.config.expanduser().resolve()
             settings = read_settings(config)
             if args.mode == "site":
-                return site_job(config, settings, args.offline, args.publish_only, args.seed)
+                return site_job(config, settings, args.offline, args.seed)
             path = private_dir(args.state_dir.expanduser()) / "personal.html"
             if path == config:
                 raise ValueError("the personal config cannot be the dashboard output file")
