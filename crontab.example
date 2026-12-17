@@ -1,3 +1,2 @@
-# Use the cron daemon's local timezone. Adjust the paths to the checkout and website root.
-# Prepare owner-only tcw-private/settings.json and cron.log before enabling this entry.
-45 6 * * * /absolute/path/to/tcw/tcw-cron.sh /absolute/path/to/site >> /absolute/path/to/site/tcw-private/cron.log 2>&1
+# Use the cron daemon's local timezone. Adjust the checkout and private settings paths.
+45 6 * * * /absolute/path/to/tcw/tcw-cron.sh --config /absolute/path/to/tcw-private/settings.json >> /absolute/path/to/tcw-private/cron.log 2>&1

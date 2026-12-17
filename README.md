@@ -69,25 +69,31 @@ command runs offline and displays the PR states saved in the settings.
 
 For a site with an `htdocs` document root, keep the personal settings, dashboard,
 and cron log in an owner-only `tcw-private` directory beside `htdocs`. Set the
-settings and log to mode 0600. The cron script writes the public dashboard to
-`htdocs/tcw/index.html` and the personal dashboard to `tcw-private/personal.html`.
+settings and log to mode 0600. Add these keys to the local JSON settings alongside
+`roadmaps`:
+
+| Key | Example | Meaning |
+| --- | --- | --- |
+| `output_dir` | `../htdocs/tcw` | Writes the local public `index.html`. |
+| `publish_dir` | `/var/www/example/htdocs/tcw` | Optionally copies that public `index.html` to a separate Apache site directory. |
+
+Relative paths are resolved from the directory containing the settings file.
+The personal dashboard is written beside the settings file.
 
 ```sh
-./tcw-cron.sh /path/to/website-root --offline
-./tcw-cron.sh /path/to/website-root
+./tcw-cron.sh --config /path/to/tcw-private/settings.json --seed
+./tcw-cron.sh --config /path/to/tcw-private/settings.json
 ```
 
-The first command seeds both pages from local data. The second refreshes them
-independently using upstream feeds and GitHub. Add the entry from
+The first command seeds missing pages from local data. The second refreshes
+them using the upstream feeds and GitHub. Add the entry from
 [crontab.example](crontab.example) to schedule that command in the cron daemon’s
 local timezone.
 
-If Apache serves a separate document root, set `TCW_PUBLISH_ROOT` to that root
-in the cron entry. Each successful public build copies only the public
-`tcw/index.html` there. To publish an existing build immediately:
+To publish an existing build immediately:
 
 ```sh
-TCW_PUBLISH_ROOT=/var/www/example/htdocs ./tcw-cron.sh /path/to/website-root --publish-only
+./tcw-cron.sh --config /path/to/tcw-private/settings.json --publish-only
 ```
 
 ## Checks

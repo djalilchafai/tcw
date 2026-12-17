@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from urllib.error import URLError
@@ -94,7 +95,7 @@ def parse_submissions(record):
     return result
 
 
-def load_settings(path):
+def read_settings(path):
     if path == ROOT or ROOT in path.parents:
         raise ValueError("the personal config must be outside the TCW checkout")
     if not path.is_file():
@@ -104,6 +105,10 @@ def load_settings(path):
     settings = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(settings, dict) or not isinstance(settings.get("roadmaps"), list):
         raise ValueError("personal config must contain a 'roadmaps' array")
+    return settings
+
+
+def load_settings(settings):
     result = []
     for index, record in enumerate(settings["roadmaps"], 1):
         try:
@@ -202,6 +207,79 @@ def write_page(path, page, mode):
             temp.unlink(missing_ok=True)
 
 
+def read_public_data(live):
+    if not live:
+        return json.loads((ROOT / "snapshot.json").read_text(encoding="utf-8")), None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        library = pool.submit(get_json, LIBRARY_FEED)
+        completion = pool.submit(get_json, ROADMAP_FEED)
+        report = completion.result()
+        return public_data(library.result(), report), report
+
+
+def build_page(path, sources, entries=None):
+    snapshot, report = sources
+    changes = None
+    if report is not None and entries is not None:
+        changes = last_layer_changes(report, entries)
+        refresh_submissions(entries)
+    live = report is not None
+    write_page(path, render(snapshot, entries, changes, live), 0o644 if entries is None else 0o600)
+    print(path)
+
+
+def site_paths(settings, private):
+    paths = {}
+    for key in ("output_dir", "publish_dir"):
+        raw = text_field(settings, key, required=key == "output_dir")
+        if not raw:
+            continue
+        path = Path(raw).expanduser()
+        if not path.is_absolute():
+            path = private / path
+        if path.is_symlink():
+            raise ValueError(f"{key} must not be a symbolic link")
+        path = path.resolve()
+        for protected in (private, ROOT):
+            if path == protected or path in protected.parents or protected in path.parents:
+                raise ValueError(f"{key} must be separate from the private directory and checkout")
+        paths[key] = path / "index.html"
+    return paths["output_dir"], paths.get("publish_dir")
+
+
+def site_job(config, settings, offline, publish_only, seed):
+    private = private_dir(config.parent)
+    public, mirror = site_paths(settings, private)
+    personal = private / "personal.html"
+    if personal == config:
+        raise ValueError("the personal config cannot be the dashboard output file")
+    update_public = not publish_only and (not seed or not public.is_file())
+    update_personal = not publish_only and (not seed or not personal.is_file())
+    if update_public or update_personal:
+        sources = read_public_data(not (offline or seed))
+    status = 0
+    if update_personal:
+        try:
+            build_page(personal, sources, load_settings(settings))
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"tcw personal: {exc}", file=sys.stderr)
+            status = 1
+    try:
+        if update_public:
+            build_page(public, sources)
+        if mirror is not None and mirror != public:
+            write_page(mirror, public.read_text(encoding="utf-8"), 0o644)
+            print(mirror)
+        elif publish_only:
+            if not public.is_file():
+                raise ValueError(f"public dashboard does not exist: {public}")
+            print(public)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"tcw public: {exc}", file=sys.stderr)
+        status = 1
+    return status
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode")
@@ -214,36 +292,31 @@ def main(argv=None):
     personal.add_argument("--state-dir", type=Path,
                           default=xdg_dir("XDG_STATE_HOME", ".local/state") / "tcw")
     personal.add_argument("--refresh", action="store_true", help="refresh public feeds and linked GitHub PRs")
+    site = modes.add_parser("site", help="refresh the configured local instance")
+    site.add_argument("--config", type=Path, required=True, help="private site settings file")
+    site_mode = site.add_mutually_exclusive_group()
+    site_mode.add_argument("--offline", action="store_true", help="rebuild both pages from local data")
+    site_mode.add_argument("--publish-only", action="store_true", help="publish the existing public page")
+    site_mode.add_argument("--seed", action="store_true", help="build missing pages offline and publish")
     args = parser.parse_args(argv)
     if args.mode is None:
         return main(["public"])
 
     try:
-        private = args.mode == "personal"
-        entries = load_settings(args.config.expanduser().resolve()) if private else None
-        live = args.refresh if private else not args.offline
-        changes = None
-        if live:
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                library = pool.submit(get_json, LIBRARY_FEED)
-                completion = pool.submit(get_json, ROADMAP_FEED)
-                report = completion.result()
-                snapshot = public_data(library.result(), report)
-            if private:
-                changes = last_layer_changes(report, entries)
-                refresh_submissions(entries)
+        if args.mode == "public":
+            build_page(args.output.expanduser().absolute(), read_public_data(not args.offline))
         else:
-            snapshot = json.loads((ROOT / "snapshot.json").read_text(encoding="utf-8"))
-        if private:
+            config = args.config.expanduser().resolve()
+            settings = read_settings(config)
+            if args.mode == "site":
+                return site_job(config, settings, args.offline, args.publish_only, args.seed)
             path = private_dir(args.state_dir.expanduser()) / "personal.html"
-            if path == args.config.expanduser().resolve():
+            if path == config:
                 raise ValueError("the personal config cannot be the dashboard output file")
-        else:
-            path = args.output.expanduser().absolute()
-        write_page(path, render(snapshot, entries, changes, live), 0o600 if private else 0o644)
+            entries = load_settings(settings)
+            build_page(path, read_public_data(args.refresh), entries)
     except (OSError, URLError, ValueError, KeyError, TypeError) as exc:
         parser.exit(1, f"tcw: {exc}\n")
-    print(path)
     return 0
 
 
