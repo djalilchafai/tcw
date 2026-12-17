@@ -93,7 +93,7 @@ class TCWTests(unittest.TestCase):
 
     def test_formalization_counts_reported_layers(self):
         from dashboard import formalization_note
-        progress = {"rows": [
+        progress = {"schema_version": 3, "rows": [
             {"id": "TauCetiRoadmap/Topic", "states": ["done", "partial", "untouched", "untouched"],
              "arxiv": "math.PR", "topic": "Probability"},
             {"id": "TauCetiRoadmap/Fresh", "states": ["unassessed", "unassessed"]},
@@ -117,7 +117,8 @@ class TCWTests(unittest.TestCase):
     def test_github_failure_keeps_progress_and_saved_pr_states(self):
         _, completion = upstream_fixtures()
         entries = [{"upstream": "TauCetiRoadmap/Topic", "submissions": [{"number": 1, "title": "T", "state": "open"}]}]
-        progress = {"rows": [{"id": "TauCetiRoadmap/Topic", "states": ["done"], "arxiv": "math.PR", "topic": "Probability"}]}
+        progress = {"schema_version": 3,
+                    "rows": [{"id": "TauCetiRoadmap/Topic", "states": ["done"], "arxiv": "math.PR", "topic": "Probability"}]}
         def fake(url):
             if url == tcw.PROGRESS_FEED:
                 return progress
@@ -128,6 +129,17 @@ class TCWTests(unittest.TestCase):
         self.assertEqual(entries[0]["category"], ("math.PR", "Probability"))
         self.assertEqual(entries[0]["submissions"][0]["state"], "open")
         self.assertNotIn("prs_live", entries[0])
+
+    def test_unknown_progress_feed_version_keeps_other_live_data(self):
+        _, completion = upstream_fixtures()
+        entries = [{"upstream": "TauCetiRoadmap/Topic", "submissions": []}]
+        def fake(url):
+            return {"schema_version": 99, "rows": []} if url == tcw.PROGRESS_FEED else {}
+        with patch.object(tcw, "get_json", side_effect=fake), patch("sys.stderr") as err:
+            changes = tcw.prepare_entries(entries, completion)
+        self.assertEqual(changes, {"Topic": ("2026-12-14", 0)})
+        self.assertNotIn("formalization", entries[0])
+        self.assertIn("version 99", "".join(str(c.args[0]) for c in err.write.call_args_list))
 
     def test_area_links_point_to_filtered_board(self):
         areas = tcw.load_areas({"areas": {"math.PR": "Probability"}})

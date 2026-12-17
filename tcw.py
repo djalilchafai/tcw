@@ -21,6 +21,7 @@ PROJECT = "https://taucetiproject.org"
 LIBRARY_FEED = f"{PROJECT}/data/library-counts.json"
 ROADMAP_FEED = f"{PROJECT}/static/roadmap-completion.json"
 PROGRESS_FEED = f"{PROJECT}/static/progress.json"
+PROGRESS_SCHEMA = 3
 LAYER_STATES = ("done", "partial", "untouched", "unassessed")
 STATUSES = ("planned", "in_progress", "in_review", "blocked", "done", "closed")
 PR_STATES = ("draft", "open", "merged", "closed")
@@ -203,6 +204,8 @@ def roadmap_slug(path):
 
 def formalization(progress, entries):
     """Set each watched roadmap's layer states from the public progress feed."""
+    if progress.get("schema_version") != PROGRESS_SCHEMA:
+        raise ValueError(f"unsupported Tau Ceti progress feed version {progress.get('schema_version')!r}")
     rows, categories = {}, {}
     for row in progress["rows"]:
         category, _, slug = row["id"].partition("/")
@@ -258,7 +261,11 @@ def prepare_entries(entries, report):
     if report is None:
         return None
     changes = last_layer_changes(report, entries)
-    formalization(get_json(PROGRESS_FEED), entries)
+    try:
+        formalization(get_json(PROGRESS_FEED), entries)
+    except (OSError, URLError, ValueError, KeyError, TypeError) as exc:
+        # The per-roadmap feed is internal to the Tau Ceti site: report a change, keep the rest.
+        print(f"tcw: formalization data unavailable: {exc}", file=sys.stderr)
     try:
         refresh_submissions(entries)
     except (OSError, URLError, ValueError, KeyError, TypeError) as exc:
