@@ -221,11 +221,11 @@ def render(data, entries, changes, live, private=True, areas=()):
     personal = "" if entries is None else personal_section(entries, changes, private, areas)
     personal_nav = "" if entries is None else '<a href="#personal">My roadmaps</a>'
     origin = "Published feeds" if live else "Bundled snapshot"
-    counts_feed = link(f"{PROJECT}/data/library-counts.json", "Library counts JSON")
-    roadmap_feed = link(f"{PROJECT}/static/roadmap-completion.json", "Roadmap completion JSON")
-    library_commit = link(f'{GH}/TauCeti/commit/{data["library_commit"]}', data["library_commit"][:7])
-    assessments_commit = link(f'{GH}/TauCeti/commit/{data["assessment_library_commit"]}', data["assessment_library_commit"][:7])
-    roadmap_commit = link(f'{GH}/TauCetiRoadmap/commit/{data["roadmap_commit"]}', data["roadmap_commit"][:7])
+    library_tip = f'Library commit {data["library_commit"][:7]}'
+    roadmap_tip = (f'Roadmap commit {data["roadmap_commit"][:7]}, '
+                   f'assessed library {data["assessment_library_commit"][:7]}')
+    counts_feed = (f'<a href="{PROJECT}/data/library-counts.json" title="{library_tip}">library counts</a>')
+    roadmap_feed = (f'<a href="{PROJECT}/static/roadmap-completion.json" title="{roadmap_tip}">roadmap completion</a>')
     css = Path(__file__).with_name("style.css").read_text(encoding="utf-8")
     return f"""<!doctype html>
 <html lang="en">
@@ -264,9 +264,7 @@ def render(data, entries, changes, live, private=True, areas=()):
 {project_overview(data)}
 </main>
 <footer class="shell site-footer">
-  <div><strong>Sources</strong> {counts_feed} {roadmap_feed} {link(f"{PROJECT}/health.html", "Project health ↗")}</div>
-  <div>Library {library_commit} · Roadmaps {roadmap_commit} · Assessed library {assessments_commit}</div>
-  <div>Independent dashboard</div>
+  Data from Tau Ceti: {counts_feed} · {roadmap_feed} · Independent dashboard
 </footer>
 </body>
 </html>

@@ -139,9 +139,7 @@ a.pill:hover { border-color: var(--accent); color: var(--accent); }
 .rm-extras p strong { color: var(--text); }
 .checklist ul { list-style: none; padding: 0; margin: 0 0 .2rem; display: flex; flex-wrap: wrap; gap: 0 1rem; }
 .rm-extras .notes { white-space: pre-wrap; }
-.site-footer { margin-block: 1.5rem 2rem; padding-top: .8rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .78rem; }
-.site-footer div { margin-block: .2rem; }
-.site-footer div:first-child a { margin-left: .55rem; }
+.site-footer { margin-block: .5rem 1.5rem; padding-top: .6rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .76rem; }
 @media (max-width: 820px) {
   .hero-art { opacity: .46; right: -2%; }
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
