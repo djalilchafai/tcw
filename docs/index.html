@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Tau Ceti Watch</title>
+<style>:root {
+  color-scheme: dark;
+  --bg: #0e1422;
+  --surface: #151e30;
+  --line: #2b3850;
+  --text: #eef4ff;
+  --muted: #a7b6ce;
+  --cyan: #66e4eb;
+  --purple: #c1a8ff;
+  --lime: #d7ed9f;
+  --coral: #ffac9a;
+  font: 16px/1.55 system-ui, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+a { color: var(--cyan); text-underline-offset: .22em; }
+a:hover { color: white; }
+:focus-visible { outline: 2px solid var(--lime); outline-offset: 4px; }
+.shell { width: min(1190px, calc(100% - 3rem)); margin-inline: auto; }
+.site-header { border-bottom: 1px solid var(--line); }
+.header-layout { min-height: 65px; display: flex; align-items: center; gap: clamp(1.25rem, 3vw, 3rem); }
+.header-layout a { text-decoration: none; }
+.brand { color: var(--text); font-weight: 720; display: flex; align-items: center; gap: .65rem; }
+.brand-icon {
+  display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: .55rem;
+  background: var(--cyan); color: #0b2730; font: bold 1.5rem/1 Georgia, serif;
+}
+nav { display: flex; flex-wrap: wrap; gap: 1.5rem; }
+nav a, .project-link { color: var(--muted); font-size: .88rem; font-weight: 650; }
+.project-link { margin-left: auto; }
+.hero {
+  position: relative; overflow: hidden; isolation: isolate; display: flex; align-items: center;
+  min-height: 298px; margin-block: 1.5rem 1rem; padding: 2rem clamp(1.25rem, 5vw, 3.25rem);
+  border: 1px solid var(--line); border-radius: 20px;
+  background: linear-gradient(110deg, #17243b 25%, #1a2843 65%, #202646 100%);
+}
+.hero-copy { z-index: 1; }
+.eyebrow {
+  display: flex; align-items: center; gap: .6rem; margin: 0 0 .45rem;
+  font-size: .78rem; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; color: var(--cyan);
+}
+.eyebrow span { width: .45rem; height: .45rem; border-radius: 50%; background: currentColor; }
+h1 { margin: 0; font-size: clamp(2.65rem, 6vw, 5.2rem); line-height: 1.08; letter-spacing: -.075em; }
+h1 em { font-style: normal; color: var(--cyan); }
+.intro { max-width: 39ch; margin: .8rem 0 1.35rem; font-size: 1.08rem; color: #d4dfef; }
+.snapshot { display: flex; flex-wrap: wrap; gap: .45rem; margin: 0; font-size: .76rem; }
+.snapshot span { padding: .25rem .55rem; border: 1px solid #53667f; border-radius: 6px; background: #162238; }
+.snapshot span:first-child { color: var(--lime); }
+.hero-art {
+  position: absolute; z-index: 0; right: 2.5%; top: 50%; width: min(34vw, 410px);
+  aspect-ratio: 1.65; transform: translateY(-50%);
+  background: radial-gradient(ellipse at center, #5663ab79, #394e8540 48%, transparent 70%);
+}
+.orbit { position: absolute; inset: 12% 4%; border: 1px solid #9aafff57; border-radius: 50%; transform: rotate(-24deg); }
+.orbit-two { inset: 22% 14%; transform: rotate(23deg); }
+.orbit-three { inset: 29% 23%; transform: rotate(-13deg); border-color: #bba8ff9c; }
+.symbol { position: absolute; inset: 0; display: grid; place-items: center; color: #e1dcff; font: italic 8rem/1 Georgia, serif; text-shadow: 0 0 44px #a99dff88; }
+.orb { position: absolute; width: .65rem; height: .65rem; border-radius: 50%; background: currentColor; box-shadow: 0 0 18px currentColor; }
+.cyan-orb { color: var(--cyan); left: 18%; bottom: 13%; }
+.pink-orb { color: var(--purple); right: 14%; top: 17%; }
+.lime-orb { color: var(--lime); right: 29%; bottom: 22%; width: .42rem; height: .42rem; }
+.metrics, .panels, .personal-grid { display: grid; gap: 1rem; }
+.metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 1rem; }
+.metric, .panel { border: 1px solid var(--line); border-radius: 13px; background: var(--surface); }
+.metric { border-top: 2px solid var(--accent); display: grid; gap: .15rem; padding: .9rem 1.15rem; }
+.cyan { --accent: var(--cyan); }
+.purple { --accent: var(--purple); }
+.lime { --accent: var(--lime); }
+.coral { --accent: var(--coral); }
+.neutral { --accent: #b1bed2; }
+.metric-label { color: var(--accent); font-size: .82rem; font-weight: 680; }
+.metric strong, .layers-total strong { font-size: clamp(1.7rem, 3vw, 2.35rem); line-height: 1.2; letter-spacing: -.05em; font-variant-numeric: tabular-nums; }
+.metric-detail, .panel p, .personal-section > p { font-size: .86rem; color: var(--muted); }
+.panels { grid-template-columns: 1.15fr 1fr; }
+.panel { min-width: 0; padding: 1.2rem 1.35rem; }
+.panel-top { display: flex; align-items: baseline; justify-content: space-between; gap: .35rem 1rem; flex-wrap: wrap; }
+h2 { font-size: 1.28rem; letter-spacing: -.02em; margin: 0; }
+.panel-top a, .upstream a { font-size: .82rem; }
+.panel p { margin: .2rem 0 .9rem; }
+.chart {
+  display: flex; align-items: end; gap: clamp(.15rem, 1vw, .65rem);
+  min-height: 125px; height: 16vw; max-height: 160px; margin: 1.25rem 0 0; padding: 0;
+  border-bottom: 1px solid var(--line);
+  background: repeating-linear-gradient(to top, transparent 0 calc(25% - 1px), #283551 25%);
+  list-style: none;
+}
+.chart li { position: relative; display: flex; align-items: end; flex: 1; height: 100%; }
+.column { display: block; width: 100%; height: var(--height); border-radius: 4px 4px 0 0; background: linear-gradient(0deg, #347eaa, #6fdfe5); }
+.chart li:hover .column, .chart li:focus .column { background: var(--lime); }
+.tooltip {
+  display: none; position: absolute; z-index: 2; left: 50%; top: .25rem; transform: translateX(-50%);
+  border: 1px solid var(--line); border-radius: .35rem; padding: .25rem .4rem; width: max-content;
+  max-width: 40vw; color: var(--text); background: var(--bg); font-size: .73rem;
+}
+.chart li:nth-child(-n+4) .tooltip { left: 0; transform: none; }
+.chart li:nth-last-child(-n+4) .tooltip { left: auto; right: 0; transform: none; }
+.chart li:hover .tooltip, .chart li:focus .tooltip { display: block; }
+.chart-dates { display: flex; justify-content: space-between; gap: .5rem; color: var(--muted); font-size: .78rem; margin-top: .5rem; }
+.layers-total { color: var(--muted); font-size: .9rem; }
+.layers-total strong { color: var(--text); }
+.coverage { display: flex; overflow: hidden; height: .75rem; border-radius: 12px; margin: .75rem 0; background: var(--line); }
+.done-layer { background: var(--cyan); }
+.assessed-layer { background: #9c83d9; }
+.pending-layer { background: #7b8ca7; }
+.legend { display: grid; gap: .16rem; font-size: .84rem; margin: .65rem 0; }
+.legend div { display: flex; justify-content: space-between; gap: 1rem; }
+.legend dt::before { content: ""; display: inline-block; width: .55rem; height: .55rem; margin-right: .55rem; background: var(--accent); border-radius: 2px; }
+.legend dd { margin: 0; font-variant-numeric: tabular-nums; }
+.panel .methodology { font-size: .76rem; margin-bottom: 0; }
+.personal-section { margin: 1.25rem 0; }
+.personal-totals { display: flex; flex-wrap: wrap; gap: .4rem; margin: .65rem 0 .85rem; }
+.pill { color: var(--accent); border: 1px solid #54637e; display: inline-block; border-radius: 1rem; padding: .15rem .55rem; font-size: .78rem; font-weight: 650; }
+.personal-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.personal-card h3 { margin: .55rem 0; font-size: 1.1rem; overflow-wrap: anywhere; }
+.personal-meta { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; font-size: .78rem; }
+.personal-meta > span { color: var(--accent); }
+.personal-card p, .personal-card li { overflow-wrap: anywhere; }
+.personal-card p strong { color: var(--text); }
+.checklist progress { display: block; width: 100%; height: .5rem; accent-color: var(--lime); }
+.checklist ul { list-style: none; padding: 0; font-size: .86rem; margin: 0 0 .7rem; }
+.personal-card .notes { white-space: pre-wrap; }
+.personal-card .upstream { margin-bottom: 0; }
+.upstream span { display: block; }
+.site-footer { margin-block: 1.5rem 2rem; padding-top: .8rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .78rem; }
+.site-footer div { margin-block: .2rem; }
+.site-footer div:first-child a { margin-left: .55rem; }
+@media (max-width: 820px) {
+  .hero-art { opacity: .46; right: -2%; }
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 590px) {
+  .shell { width: calc(100% - 1.5rem); }
+  .header-layout { padding-block: .6rem; flex-wrap: wrap; gap: .45rem .8rem; }
+  nav { order: 2; width: 100%; gap: 1rem; }
+  .hero { min-height: 240px; margin-top: .8rem; }
+  .hero-art { display: none; }
+  .panels { grid-template-columns: 1fr; }
+  .panel, .metric { padding-inline: .85rem; }
+}
+</style>
+</head>
+<body>
+<header class="site-header">
+  <div class="shell header-layout">
+    <a class="brand" href="#top"><span class="brand-icon" aria-hidden="true">τ</span> Tau Ceti Watch</a>
+    <nav aria-label="Dashboard"><a href="#library">Library</a><a href="#roadmaps">Roadmaps</a></nav>
+    <a class="project-link" href="https://github.com/TauCetiProject/TauCeti" aria-label="Tau Ceti on GitHub">Tau Ceti on GitHub ↗</a>
+  </div>
+</header>
+<main id="top" class="shell">
+  <section class="hero">
+    <div class="hero-copy">
+      <p class="eyebrow"><span></span> Lean 4 · Mathlib</p>
+      <h1>Tau Ceti <em>Watch</em></h1>
+      <p class="intro">Follow the formal mathematics library and its human-curated roadmaps.</p>
+      <p class="snapshot"><span>Bundled snapshot</span> <span>Library <time datetime="2026-12-15">15 Dec 2026</time></span>
+        <span>Roadmaps <time datetime="2026-12-15">15 Dec 2026</time></span></p>
+    </div>
+    <div class="hero-art" aria-hidden="true"><div class="orbit orbit-one"></div>
+      <div class="orbit orbit-two"></div><div class="orbit orbit-three"></div>
+      <span class="symbol">τ</span><i class="orb cyan-orb"></i><i class="orb pink-orb"></i><i class="orb lime-orb"></i>
+    </div>
+  </section>
+
+
+<section aria-label="Project totals" class="metrics">
+<article class="metric cyan">
+<span class="metric-label">Theorems</span>
+<strong>810,153</strong>
+<span class="metric-detail">As of <time datetime="2026-12-15">15 Dec 2026</time></span>
+</article>
+<article class="metric purple">
+<span class="metric-label">Definitions</span>
+<strong>129,415</strong>
+<span class="metric-detail">As of <time datetime="2026-12-15">15 Dec 2026</time></span>
+</article>
+<article class="metric lime">
+<span class="metric-label">Instances</span>
+<strong>29,944</strong>
+<span class="metric-detail">As of <time datetime="2026-12-15">15 Dec 2026</time></span>
+</article>
+<article class="metric coral">
+<span class="metric-label">Roadmaps</span>
+<strong>1,213</strong>
+<span class="metric-detail">30 archived as complete</span>
+</article>
+</section>
+<div class="panels">
+<section id="library" class="panel">
+  <div class="panel-top"><h2>Library growth</h2><a href="https://taucetiproject.org/growth.html">Upstream growth ↗</a></div>
+  <p>Theorems on the last reported days</p>
+  <ul class="chart" aria-label="Daily theorem counts, zero baseline"><li tabindex="0" style="--height:77.98%" aria-label="02 Dec 2026 · 631,755 theorems"><span class="column"></span><span class="tooltip" aria-hidden="true">02 Dec 2026 · 631,755 theorems</span></li><li tabindex="0" style="--height:79.43%" aria-label="03 Dec 2026 · 643,480 theorems"><span class="column"></span><span class="tooltip" aria-hidden="true">03 Dec 2026 · 643,480 theorems</span></li><li tabindex="0" style="--height:81.91%" aria-label="04 Dec 2026 · 663,635 theorems"><span class="column"></span><span class="tooltip" aria-hidden="true">04 Dec 2026 · 663,635 theorems</span></li><li tabindex="0" style="--height:84.54%" aria-label="05 Dec 2026 · 684,886 theorems"><span class="column"></span><span class="tooltip" aria-hidden="true">05 Dec 2026 · 684,886 theorems</span></li><li tabindex="0" style="--height:86.68%" aria-label="06 Dec 2026 · 702,205 theorems"><span class="column"></span><span class="tooltip" aria-hidden="true">06 Dec 2026 · 702,205 theorems</span></li><li tabindex="0" style="--height:90.00%" aria-label="07 Dec 2026 · 729,134 theorems"><span class="column"></span><span class="tooltip" aria-hidden="true">07 Dec 2026 · 729,134 theorems</span></li><li tabindex="0" style="--height:91.03%" aria-label="08 Dec 2026 · 737,496 theorems"><span class="column"></span><span class="tooltip" aria-hidden="true">08 Dec 2026 · 737,496 theorems</span></li><li tabindex="0" style="--height:92.90%" aria-label="09 Dec 2026 · 752,671 theorems"><span class="column"></span><span class="tooltip" aria-hidden="true">09 Dec 2026 · 752,671 theorems</span></li><li tabindex="0" style="--height:94.32%" aria-label="10 Dec 2026 · 764,118 theorems"><span class="column"></span><span class="tooltip" aria-hidden="true">10 Dec 2026 · 764,118 theorems</span></li><li tabindex="0" style="--height:95.36%" aria-label="11 Dec 2026 · 772,595 theorems"><span class="column"></span><span class="tooltip" aria-hidden="true">11 Dec 2026 · 772,595 theorems</span></li><li tabindex="0" style="--height:96.66%" aria-label="12 Dec 2026 · 783,133 theorems"><span class="column"></span><span class="tooltip" aria-hidden="true">12 Dec 2026 · 783,133 theorems</span></li><li tabindex="0" style="--height:97.57%" aria-label="13 Dec 2026 · 790,487 theorems"><span class="column"></span><span class="tooltip" aria-hidden="true">13 Dec 2026 · 790,487 theorems</span></li><li tabindex="0" style="--height:98.39%" aria-label="14 Dec 2026 · 797,092 theorems"><span class="column"></span><span class="tooltip" aria-hidden="true">14 Dec 2026 · 797,092 theorems</span></li><li tabindex="0" style="--height:100.00%" aria-label="15 Dec 2026 · 810,153 theorems"><span class="column"></span><span class="tooltip" aria-hidden="true">15 Dec 2026 · 810,153 theorems</span></li></ul><div class="chart-dates"><time datetime="2026-12-02">02 Dec 2026</time><time datetime="2026-12-15">15 Dec 2026</time></div>
+</section>
+<section id="roadmaps" class="panel">
+  <div class="panel-top"><h2>Roadmap coverage</h2><a href="https://taucetiproject.org/structure.html">Roadmap board ↗</a></div>
+  <p>Layer status as of <time datetime="2026-12-15">15 Dec 2026</time></p>
+  <div class="layers-total"><strong>1,334</strong> / 8,632 layers reported done</div>
+  <div class="coverage" aria-hidden="true">
+    <i class="done-layer" style="flex:0.15454124"></i>
+    <i class="assessed-layer" style="flex:0.70076460"></i>
+    <i class="pending-layer" style="flex:0.14469416"></i>
+  </div>
+  <dl class="legend">
+    <div><dt class="cyan">Reported done</dt><dd>1,334</dd></div>
+    <div><dt class="purple">Assessed, still open</dt><dd>6,049</dd></div>
+    <div><dt class="neutral">Not yet assessed</dt><dd>1,249</dd></div>
+  </dl>
+  <p class="methodology">170 assessments flagged stale by the source.
+  Layers vary in scope. These counts describe the upstream reports.</p>
+</section>
+</div>
+</main>
+<footer class="shell site-footer">
+  <div><strong>Sources</strong> <a href="https://taucetiproject.org/data/library-counts.json">Library counts JSON</a> <a href="https://taucetiproject.org/static/roadmap-completion.json">Roadmap completion JSON</a> <a href="https://taucetiproject.org/health.html">Project health ↗</a></div>
+  <div>Library <a href="https://github.com/TauCetiProject/TauCeti/commit/9344511afb6d204327e2433f80dda28741d554a7">9344511</a> · Roadmaps <a href="https://github.com/TauCetiProject/TauCetiRoadmap/commit/36dba3e4ea7b1183980424bc63a8380d52201e6c">36dba3e</a> · Assessed library <a href="https://github.com/TauCetiProject/TauCeti/commit/b1f62893dc0edf54f08fcd82ee0a71ad9ed3fd70">b1f6289</a></div>
+  <div>Independent dashboard</div>
+</footer>
+</body>
+</html>

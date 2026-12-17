@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Build a public Tau Ceti dashboard or a private roadmap watchlist."""
+
+import argparse
+from datetime import date
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from urllib.error import URLError
+from urllib.request import Request, urlopen
+
+from dashboard import render
+
+ROOT = Path(__file__).resolve().parent
+PROJECT = "https://taucetiproject.org"
+LIBRARY_FEED = f"{PROJECT}/data/library-counts.json"
+ROADMAP_FEED = f"{PROJECT}/static/roadmap-completion.json"
+STATUSES = ("planned", "in_progress", "in_review", "blocked", "done")
+UPSTREAM_PATH = re.compile(r"(?:TauCetiRoadmap|Completed)/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*")
+ROADMAP_FIELDS = (
+    "roadmaps", "completed_roadmaps", "layers", "completed_layers",
+    "unassessed_layers", "stale_assessments",
+)
+
+
+def xdg_dir(variable, fallback):
+    path = Path(os.environ.get(variable, ""))
+    return path if path.is_absolute() else Path.home() / fallback
+
+
+def get_json(url):
+    request = Request(url, headers={"User-Agent": "TauCetiWatch/1.0", "Accept": "application/json"})
+    with urlopen(request, timeout=20) as response:
+        payload = response.read(16 * 1024 * 1024 + 1)
+    if len(payload) > 16 * 1024 * 1024:
+        raise ValueError(f"source response is too large: {url}")
+    return json.loads(payload)
+
+
+def public_data(library, completion):
+    """Use each feed's own last complete day, even when their dates differ."""
+    if completion["schema_version"] != 1:
+        raise ValueError("unsupported Tau Ceti roadmap feed version")
+    library_date = library["last_full_day"]
+    index = library["dates"].index(library_date)
+    fields = ("theorems", "definitions", "instances")
+    for field in fields:
+        if len(library[field]) != len(library["dates"]):
+            raise ValueError(f"library source has misaligned {field} counts")
+    roadmap_date = completion["last_full_day"]
+    latest = next((row for row in completion["history"] if row["date"] == roadmap_date), None)
+    if latest is None:
+        raise ValueError("roadmap feed has no aggregate for its last full day")
+    history = list(zip(library["dates"][:index + 1], library["theorems"][:index + 1]))
+    return {
+        "library_date": library_date,
+        "library_commit": library["commit"],
+        **{field: library[field][index] for field in fields},
+        "theorem_history": history[-14:],
+        "roadmap_date": roadmap_date,
+        "roadmap_commit": completion["roadmap_commit"],
+        "assessment_library_commit": completion["library_commit"],
+        **{field: latest[field] for field in ROADMAP_FIELDS},
+    }
+
+
+def text_field(record, key, required=False):
+    value = record.get(key, "")
+    if not isinstance(value, str) or (required and not value.strip()):
+        raise ValueError(f"'{key}' must be {'nonempty ' if required else ''}text")
+    return value.strip()
+
+
+def load_settings(path):
+    if path == ROOT or ROOT in path.parents:
+        raise ValueError("the personal config must be outside the TCW checkout")
+    if not path.is_file():
+        raise ValueError(f"personal config file not found: {path}")
+    if path.stat().st_mode & 0o077:
+        raise ValueError(f"personal config must be owner-only (chmod 600): {path}")
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(settings, dict) or not isinstance(settings.get("roadmaps"), list):
+        raise ValueError("personal config must contain a 'roadmaps' array")
+    result = []
+    for index, record in enumerate(settings["roadmaps"], 1):
+        try:
+            if not isinstance(record, dict):
+                raise ValueError("expected an object")
+            status = text_field(record, "status", required=True)
+            if status not in STATUSES:
+                raise ValueError(f"'status' must be one of {', '.join(STATUSES)}")
+            due = text_field(record, "due")
+            if due and (not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", due)
+                        or date.fromisoformat(due).isoformat() != due):
+                raise ValueError("'due' must use YYYY-MM-DD")
+            upstream = text_field(record, "upstream")
+            if upstream and not UPSTREAM_PATH.fullmatch(upstream):
+                raise ValueError("'upstream' must be a path under TauCetiRoadmap/ or Completed/")
+            milestones = record.get("milestones", [])
+            if not isinstance(milestones, list):
+                raise ValueError("'milestones' must be an array")
+            parsed = []
+            for item in milestones:
+                if not isinstance(item, dict) or type(item.get("done")) is not bool:
+                    raise ValueError("a milestone needs a title and a boolean 'done'")
+                parsed.append((text_field(item, "title", required=True), item["done"]))
+            result.append({
+                "title": text_field(record, "title", required=True),
+                "status": status, "due": due, "upstream": upstream,
+                "milestones": parsed, "next": text_field(record, "next"),
+                "notes": text_field(record, "notes"),
+            })
+        except ValueError as exc:
+            raise ValueError(f"roadmaps[{index}]: {exc}") from exc
+    return result
+
+
+def last_layer_changes(completion, entries):
+    """Return each watched roadmap's latest dated changes in the public event feed."""
+    watched = {entry["upstream"].removeprefix("TauCetiRoadmap/").removeprefix("Completed/")
+               for entry in entries if entry["upstream"]}
+    latest = {}
+    for event in completion["completion_events"]:
+        if event["basis"] != "layers" or event["date"] > completion["last_full_day"]:
+            continue
+        category, _, suffix = event["id"].partition("/")
+        roadmap, _, _ = suffix.rpartition("/")
+        if category not in ("TauCetiRoadmap", "Completed") or roadmap not in watched:
+            continue
+        day = event["date"]
+        previous_day, units = latest.get(roadmap, ("", 0))
+        if day > previous_day:
+            latest[roadmap] = day, event["units"]
+        elif day == previous_day:
+            latest[roadmap] = day, units + event["units"]
+    return latest
+
+
+def private_dir():
+    directory = xdg_dir("XDG_STATE_HOME", ".local/state") / "tcw"
+    resolved = directory.resolve()
+    if resolved == ROOT or ROOT in resolved.parents:
+        raise ValueError("personal output must live outside the TCW checkout")
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    metadata = directory.stat()
+    if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
+        raise ValueError(f"the personal output directory must be owner-only (chmod 700): {directory}")
+    return resolved
+
+
+def write_page(path, page, mode):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        temp = Path(handle.name)
+        try:
+            handle.write(page)
+            handle.close()
+            temp.chmod(mode)
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_subparsers(dest="mode")
+    public = modes.add_parser("public", help="build the public dashboard")
+    public.add_argument("--offline", action="store_true", help="use the bundled public snapshot")
+    public.add_argument("--output", type=Path, default=ROOT / "docs" / "index.html")
+    personal = modes.add_parser("personal", help="build the private roadmap dashboard")
+    personal.add_argument("--config", type=Path,
+                          default=xdg_dir("XDG_CONFIG_HOME", ".config") / "tcw" / "settings.json")
+    personal.add_argument("--refresh", action="store_true", help="fetch the same public feeds as public mode")
+    args = parser.parse_args(argv)
+    if args.mode is None:
+        return main(["public"])
+
+    try:
+        private = args.mode == "personal"
+        entries = load_settings(args.config.expanduser().resolve()) if private else None
+        live = args.refresh if private else not args.offline
+        changes = None
+        if live:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                library = pool.submit(get_json, LIBRARY_FEED)
+                completion = pool.submit(get_json, ROADMAP_FEED)
+                report = completion.result()
+                snapshot = public_data(library.result(), report)
+            if private:
+                changes = last_layer_changes(report, entries)
+        else:
+            snapshot = json.loads((ROOT / "snapshot.json").read_text(encoding="utf-8"))
+        if private:
+            path = private_dir() / "personal.html"
+            if path == args.config.expanduser().resolve():
+                raise ValueError("the personal config cannot be the dashboard output file")
+        else:
+            path = args.output.expanduser().absolute()
+        write_page(path, render(snapshot, entries, changes, live), 0o600 if private else 0o644)
+    except (OSError, URLError, ValueError, KeyError, TypeError) as exc:
+        parser.exit(1, f"tcw: {exc}\n")
+    print(path)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

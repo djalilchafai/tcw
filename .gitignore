@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+/settings.json
+/settings.local.json
+/personal.html

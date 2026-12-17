@@ -1,0 +1,23 @@
+{
+  "roadmaps": [
+    {
+      "title": "Map the Gaussian comparison API",
+      "status": "in_progress",
+      "upstream": "TauCetiRoadmap/GaussianComparisonInequalities",
+      "milestones": [
+        {"title": "Read the roadmap and its latest report", "done": true},
+        {"title": "Identify reusable Mathlib lemmas", "done": false}
+      ],
+      "next": "Compare the roadmap signatures with the existing Lean declarations."
+    },
+    {
+      "title": "Draft an example roadmap",
+      "status": "planned",
+      "due": "2027-01-31",
+      "milestones": [
+        {"title": "Sketch the scope and dependencies", "done": false}
+      ],
+      "next": "Write the outline before choosing target signatures."
+    }
+  ]
+}
