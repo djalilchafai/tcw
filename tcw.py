@@ -19,7 +19,9 @@ ROOT = Path(__file__).resolve().parent
 PROJECT = "https://taucetiproject.org"
 LIBRARY_FEED = f"{PROJECT}/data/library-counts.json"
 ROADMAP_FEED = f"{PROJECT}/static/roadmap-completion.json"
-STATUSES = ("planned", "in_progress", "in_review", "blocked", "done")
+STATUSES = ("planned", "in_progress", "in_review", "blocked", "done", "closed")
+PR_STATES = ("draft", "open", "merged", "closed")
+PR_API = "https://api.github.com/repos/TauCetiProject/TauCetiRoadmap/pulls"
 UPSTREAM_PATH = re.compile(r"(?:TauCetiRoadmap|Completed)/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*")
 ROADMAP_FIELDS = (
     "roadmaps", "completed_roadmaps", "layers", "completed_layers",
@@ -75,6 +77,23 @@ def text_field(record, key, required=False):
     return value.strip()
 
 
+def parse_submissions(record):
+    submissions = record.get("submissions", [])
+    if not isinstance(submissions, list):
+        raise ValueError("'submissions' must be an array")
+    result = []
+    for submission in submissions:
+        if not isinstance(submission, dict):
+            raise ValueError("a submission must be an object")
+        number = submission.get("number")
+        state = submission.get("state")
+        if type(number) is not int or number < 1 or state not in PR_STATES:
+            raise ValueError("a submission needs a positive PR number and a draft, open, merged or closed state")
+        result.append({"number": number, "state": state,
+                       "title": text_field(submission, "title", required=True)})
+    return result
+
+
 def load_settings(path):
     if path == ROOT or ROOT in path.parents:
         raise ValueError("the personal config must be outside the TCW checkout")
@@ -90,8 +109,9 @@ def load_settings(path):
         try:
             if not isinstance(record, dict):
                 raise ValueError("expected an object")
-            status = text_field(record, "status", required=True)
-            if status not in STATUSES:
+            submissions = parse_submissions(record)
+            status = text_field(record, "status", required=not submissions)
+            if status and status not in STATUSES:
                 raise ValueError(f"'status' must be one of {', '.join(STATUSES)}")
             due = text_field(record, "due")
             if due and (not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", due)
@@ -113,10 +133,28 @@ def load_settings(path):
                 "status": status, "due": due, "upstream": upstream,
                 "milestones": parsed, "next": text_field(record, "next"),
                 "notes": text_field(record, "notes"),
+                "submissions": submissions,
             })
         except ValueError as exc:
             raise ValueError(f"roadmaps[{index}]: {exc}") from exc
     return result
+
+
+def refresh_submissions(entries):
+    def read_pr(number):
+        data = get_json(f"{PR_API}/{number}")
+        if data["number"] != number or data["state"] not in ("open", "closed"):
+            raise ValueError(f"GitHub returned an unexpected response for PR #{number}")
+        state = "merged" if data["merged"] else data["state"]
+        if state == "open" and data["draft"]:
+            state = "draft"
+        return {"number": number, "state": state, "title": data["title"]}
+
+    numbers = sorted({item["number"] for entry in entries for item in entry["submissions"]})
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        refreshed = dict(zip(numbers, pool.map(read_pr, numbers)))
+    for entry in entries:
+        entry["submissions"] = [refreshed[item["number"]] for item in entry["submissions"]]
 
 
 def last_layer_changes(completion, entries):
@@ -140,8 +178,7 @@ def last_layer_changes(completion, entries):
     return latest
 
 
-def private_dir():
-    directory = xdg_dir("XDG_STATE_HOME", ".local/state") / "tcw"
+def private_dir(directory):
     resolved = directory.resolve()
     if resolved == ROOT or ROOT in resolved.parents:
         raise ValueError("personal output must live outside the TCW checkout")
@@ -174,7 +211,9 @@ def main(argv=None):
     personal = modes.add_parser("personal", help="build the private roadmap dashboard")
     personal.add_argument("--config", type=Path,
                           default=xdg_dir("XDG_CONFIG_HOME", ".config") / "tcw" / "settings.json")
-    personal.add_argument("--refresh", action="store_true", help="fetch the same public feeds as public mode")
+    personal.add_argument("--state-dir", type=Path,
+                          default=xdg_dir("XDG_STATE_HOME", ".local/state") / "tcw")
+    personal.add_argument("--refresh", action="store_true", help="refresh public feeds and linked GitHub PRs")
     args = parser.parse_args(argv)
     if args.mode is None:
         return main(["public"])
@@ -192,10 +231,11 @@ def main(argv=None):
                 snapshot = public_data(library.result(), report)
             if private:
                 changes = last_layer_changes(report, entries)
+                refresh_submissions(entries)
         else:
             snapshot = json.loads((ROOT / "snapshot.json").read_text(encoding="utf-8"))
         if private:
-            path = private_dir() / "personal.html"
+            path = private_dir(args.state_dir.expanduser()) / "personal.html"
             if path == args.config.expanduser().resolve():
                 raise ValueError("the personal config cannot be the dashboard output file")
         else:

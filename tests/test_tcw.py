@@ -51,6 +51,24 @@ class TCWTests(unittest.TestCase):
         changes = tcw.last_layer_changes(completion, [{"upstream": "TauCetiRoadmap/Topic"}])
         self.assertEqual(changes, {"Topic": ("2026-12-14", 0)})
 
+    def test_refreshes_public_pr_state_without_altering_personal_fields(self):
+        entry = {"title": "Private roadmap", "submissions": [
+            {"number": 123, "title": "Old title", "state": "open"},
+            {"number": 124, "title": "Follow-up", "state": "open"},
+        ]}
+        responses = {
+            f"{tcw.PR_API}/123": {"number": 123, "title": "New title", "state": "closed",
+                                 "merged": True, "draft": False},
+            f"{tcw.PR_API}/124": {"number": 124, "title": "Follow-up", "state": "closed",
+                                 "merged": False, "draft": False},
+        }
+        with patch.object(tcw, "get_json", side_effect=responses.__getitem__) as fetch:
+            tcw.refresh_submissions([entry])
+        self.assertEqual(entry["title"], "Private roadmap")
+        self.assertEqual([pr["state"] for pr in entry["submissions"]], ["merged", "closed"])
+        self.assertEqual({call.args[0] for call in fetch.call_args_list},
+                         {f"{tcw.PR_API}/123", f"{tcw.PR_API}/124"})
+
     def test_private_cli_keeps_settings_and_output_out_of_public_page(self):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)

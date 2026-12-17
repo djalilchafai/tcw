@@ -46,8 +46,9 @@ set. The output directory is owner-only and the HTML is written with mode 0600.
 Use `--config /absolute/path/settings.json` for another owner-only settings file
 outside the checkout. The public command does not read settings.
 
-Each entry in the `roadmaps` array needs a title and a status. Choose `planned`,
-`in_progress`, `in_review`, `blocked`, or `done`. Optional fields are:
+Each entry in the `roadmaps` array needs a title and either a status or a list of
+submissions. Choose `planned`, `in_progress`, `in_review`, `blocked`, `done`,
+or `closed` for a manual status. Optional fields are:
 
 | Field | Meaning |
 | --- | --- |
@@ -56,11 +57,30 @@ Each entry in the `roadmaps` array needs a title and a status. Choose `planned`,
 | `next` | Next action. |
 | `notes` | Personal notes. |
 | `upstream` | Directory in TauCetiRoadmap, for example `TauCetiRoadmap/GaussianComparisonInequalities`. |
+| `submissions` | TauCetiRoadmap PRs with a numeric `number`, a `title`, and a `state` of `draft`, `open`, `merged`, or `closed`. Put the original submission first. Its PR state supplies the card status when there is no manual status. |
 
-`python3 tcw.py personal --refresh` downloads the same project-wide public feeds
-as the public command. For each linked roadmap it shows the latest dated net change
-in reported completed layers, where available. Your titles, watchlist, notes and
-milestones stay on your machine. The default personal command runs offline.
+`python3 tcw.py personal --refresh` downloads the project-wide public feeds and
+looks up the listed public PR numbers on GitHub. For each linked roadmap it shows
+the latest dated net change in reported completed layers, where available. Your
+personal titles, notes, and milestones stay on your machine. The default personal
+command runs offline and displays the PR states saved in the settings.
+
+## Website and cron
+
+For a site with an `htdocs` document root, keep the personal settings, dashboard,
+and cron log in an owner-only `tcw-private` directory beside `htdocs`. Set the
+settings and log to mode 0600. The cron script writes the public dashboard to
+`htdocs/tcw/index.html` and the personal dashboard to `tcw-private/personal.html`.
+
+```sh
+./tcw-cron.sh /path/to/website-root --offline
+./tcw-cron.sh /path/to/website-root
+```
+
+The first command seeds both pages from local data. The second refreshes them
+independently using upstream feeds and GitHub. Add the entry from
+[crontab.example](crontab.example) to schedule that command in the cron daemon’s
+local timezone.
 
 ## Checks
 

@@ -123,6 +123,9 @@ h2 { font-size: 1.28rem; letter-spacing: -.02em; margin: 0; }
 .personal-card .notes { white-space: pre-wrap; }
 .personal-card .upstream { margin-bottom: 0; }
 .upstream span { display: block; }
+.submissions { list-style: none; padding: 0; margin: .55rem 0 .75rem; font-size: .82rem; }
+.submissions li { padding: .36rem 0; border-top: 1px solid var(--line); }
+.submissions .pill { font-size: .7rem; margin-left: .2rem; }
 .site-footer { margin-block: 1.5rem 2rem; padding-top: .8rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .78rem; }
 .site-footer div { margin-block: .2rem; }
 .site-footer div:first-child a { margin-left: .55rem; }

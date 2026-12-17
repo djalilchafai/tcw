@@ -14,7 +14,15 @@ STATUS = {
     "in_review": ("In review", "purple"),
     "blocked": ("Blocked", "coral"),
     "done": ("Done", "lime"),
+    "closed": ("Closed", "neutral"),
 }
+PR_STATUS = {
+    "draft": ("Draft", "neutral"),
+    "open": ("Open", "cyan"),
+    "merged": ("Merged", "lime"),
+    "closed": ("Closed without merge", "coral"),
+}
+ROADMAP_PULLS = f"{GH}/TauCetiRoadmap/pull"
 
 
 def link(url, label):
@@ -105,10 +113,11 @@ def upstream_note(path, changes):
 
 
 def personal_card(entry, changes):
-    label, color = STATUS[entry["status"]]
+    submissions = entry["submissions"]
+    label, color = STATUS[entry["status"]] if entry["status"] else PR_STATUS[submissions[0]["state"]]
     due = ""
     if entry["due"]:
-        overdue = entry["status"] != "done" and date.fromisoformat(entry["due"]) < date.today()
+        overdue = label not in ("Done", "Merged", "Closed", "Closed without merge") and date.fromisoformat(entry["due"]) < date.today()
         due = f'<span class="{"coral" if overdue else "neutral"}">{"Overdue" if overdue else "Due"} {dated(entry["due"])}</span>'
     milestones = entry["milestones"]
     progress = ""
@@ -120,19 +129,36 @@ def personal_card(entry, changes):
                     f'<ul>{items}</ul></div>')
     next_action = f'<p><strong>Next</strong> {escape(entry["next"])}</p>' if entry["next"] else ""
     notes = f'<p class="notes">{escape(entry["notes"])}</p>' if entry["notes"] else ""
+    pull_rows = []
+    for submission in submissions:
+        pr_label, pr_color = PR_STATUS[submission["state"]]
+        number = submission["number"]
+        pr_link = link(f"{ROADMAP_PULLS}/{number}", f"#{number} {submission['title']}")
+        pull_rows.append(f'<li>{pr_link} <span class="pill {pr_color}">{pr_label}</span></li>')
+    pulls = f'<ul class="submissions">{"".join(pull_rows)}</ul>' if pull_rows else ""
+    upstream = ""
+    if not submissions or submissions[0]["state"] == "merged":
+        upstream = upstream_note(entry["upstream"], changes)
     return f"""<article class="panel personal-card">
 <div class="personal-meta"><span class="pill {color}">{label}</span>{due}</div>
 <h3>{escape(entry["title"])}</h3>
-{progress}{next_action}{notes}{upstream_note(entry["upstream"], changes)}
+{progress}{next_action}{notes}{pulls}{upstream}
 </article>"""
 
 
 def personal_section(entries, changes):
-    counts = Counter(entry["status"] for entry in entries)
-    totals = " ".join(f'<span class="pill {color}">{counts[key]} {label.lower()}</span>'
-                      for key, (label, color) in STATUS.items())
+    counts = Counter(entry["status"] for entry in entries if entry["status"])
+    pr_counts = Counter(pr["state"] for entry in entries for pr in entry["submissions"])
+    totals = " ".join(
+        [f'<span class="pill {color}">{counts[key]} {label.lower()}</span>'
+         for key, (label, color) in STATUS.items() if counts[key]]
+        + [f'<span class="pill {color}">{pr_counts[key]} {label.lower()} PR{"s" if pr_counts[key] != 1 else ""}</span>'
+           for key, (label, color) in PR_STATUS.items() if pr_counts[key]]
+    )
     cards = "".join(personal_card(entry, changes) for entry in entries)
-    evidence = "" if changes is None else "<p>Public layer changes are reported separately from your milestone checklist.</p>"
+    evidence = ""
+    if pr_counts:
+        evidence = "<p>PR states come from your settings snapshot.</p>" if changes is None else "<p>PR states fetched from GitHub.</p>"
     return f"""<section id="personal" class="personal-section">
 <div class="panel-top"><h2>Personal roadmaps</h2><span class="pill neutral">Private view</span></div>
 <div class="personal-totals">{totals}</div>
