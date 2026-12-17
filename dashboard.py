@@ -327,7 +327,10 @@ def render(data, entries, changes, live, private=True, areas=(), recent=None):
     """Show the roadmaps in entries first; a public page omits milestones, next actions and notes."""
     personal = "" if entries is None else personal_section(entries, changes, private, areas)
     personal_nav = "" if entries is None else '<a href="#personal">My roadmaps</a>'
-    origin = "Published feeds" if live else "Bundled snapshot"
+    origin = "Tau Ceti's published feeds" if live else "a bundled snapshot of Tau Ceti's feeds"
+    stamp = date.today().isoformat()
+    updated_tip = escape(f'Page built {date.today():%d %b %Y} from {origin}: library {data["library_date"]}, '
+                         f'roadmaps {data["roadmap_date"]}', quote=True)
     library_tip = f'Library commit {data["library_commit"][:7]}'
     roadmap_tip = (f'Roadmap commit {data["roadmap_commit"][:7]}, '
                    f'assessed library {data["assessment_library_commit"][:7]}')
@@ -349,6 +352,7 @@ def render(data, entries, changes, live, private=True, areas=(), recent=None):
   <div class="shell header-layout">
     <a class="brand" href="#top"><span class="brand-icon" aria-hidden="true">τ</span> Tau Ceti Watch</a>
     <nav aria-label="Dashboard"><a href="{PROJECT}/structure.html">Roadmaps</a>{personal_nav}</nav>
+    <span class="updated" title="{updated_tip}">{dated(stamp)}</span>
     <a class="project-link" href="{GH}/TauCeti" aria-label="Tau Ceti on GitHub">Tau Ceti ↗</a>
     <a class="project-link repo-link" href="{REPO}" aria-label="TCW on GitHub">GitHub</a>
   </div>
@@ -359,8 +363,6 @@ def render(data, entries, changes, live, private=True, areas=(), recent=None):
       <p class="eyebrow"><span></span> Lean 4 · Mathlib</p>
       <h1>Tau Ceti <em>Watch</em></h1>
       <p class="intro">Follow the formal mathematics library and its human-curated roadmaps.</p>
-      <p class="snapshot"><span>{origin}</span> <span>Library {dated(data["library_date"])}</span>
-        <span>Roadmaps {dated(data["roadmap_date"])}</span></p>
     </div>
     <div class="hero-art" aria-hidden="true"><div class="orbit orbit-one"></div>
       <div class="orbit orbit-two"></div><div class="orbit orbit-three"></div>
