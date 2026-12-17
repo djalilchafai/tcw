@@ -8,11 +8,12 @@ jobs:
   unittest:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         python: ["3.9", "3.13"]
+    container: python:${{ matrix.python }}
+    env:
+      PYTHON: python3
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
-      - run: python -m unittest discover -s tests -v
+      - uses: actions/checkout@v5
+      - run: python3 -m unittest discover -s tests -v
