@@ -322,17 +322,24 @@ def waiting_for(pr):
 
 
 def queue_positions(pulls):
-    """Each open pull request's wait and rank among those waiting for the same thing, oldest first."""
+    """What each open pull request waits for, and how many older ones wait for the same thing.
+
+    The queue has no official order; this only counts the pull requests opened earlier."""
     groups = {}
     for pr in sorted(pulls, key=lambda pr: (pr["created_at"], pr["number"])):
         groups.setdefault(waiting_for(pr), []).append(pr["number"])
-    return {number: {"waiting": key, "position": rank, "total": len(numbers)}
-            for key, numbers in groups.items() for rank, number in enumerate(numbers, 1)}
+    return {number: {"waiting": key, "older": rank, "total": len(numbers)}
+            for key, numbers in groups.items() for rank, number in enumerate(numbers)}
 
 
 def ai_verdicts(number, head):
     """Latest AI review verdict per roadmap of a pull request, and whether it covers the current head."""
-    comments = get_json(f"{ISSUES_API}/{number}/comments?per_page=100")
+    comments = []
+    for page in range(1, 21):
+        batch = get_json(f"{ISSUES_API}/{number}/comments?per_page=100&page={page}")
+        comments += batch
+        if len(batch) < 100:
+            break
     latest = {}
     for comment in comments:
         if comment["user"]["login"] != REVIEW_BOT:
@@ -375,6 +382,9 @@ def roadmap_proposals(cache, pulls, known):
     if numbers:
         git("-C", str(cache), "fetch", "-q", "--no-tags", "--filter=blob:none", "origin",
             *[f"+refs/pull/{n}/head:refs/pull/{n}" for n in numbers])
+    if len(list((cache / "objects" / "pack").glob("*.pack"))) > 20:
+        # Each run adds a pack; drop the objects of closed pull requests now and then.
+        git("-C", str(cache), "gc", "--quiet", "--prune=now")
     proposals, blobs = [], {}
     for pr in pulls:
         if pr["number"] not in numbers:
@@ -407,6 +417,41 @@ def roadmap_proposals(cache, pulls, known):
         metadata = proposal.pop("metadata")
         proposal["topics"] = sorted({blobs[oid] for oid in metadata.values() if blobs.get(oid)})
     return sorted(proposals, key=lambda item: (item["date"], item["number"]), reverse=True)
+
+
+def roadmap_news(entries, areas, progress, today):
+    """My categories' new and waiting roadmaps, and the review queue of my pull requests.
+
+    Each part fails alone: the page is built with what is available."""
+    categories = {entry["category"][0] for entry in entries if entry.get("category")} | {code for code, _ in areas}
+    mine = {roadmap_slug(entry["upstream"]) for entry in entries if entry["upstream"]}
+    numbers = {pr["number"] for entry in entries for pr in entry.get("submissions", ())}
+    recent = cache = first = None
+    try:
+        cache = cache_dir() / "TauCetiRoadmap.git"
+        first = roadmap_first_dates(cache)
+        # The category of most of my roadmaps first.
+        weight = Counter(entry["category"][0] for entry in entries if entry.get("category"))
+        recent = {"categories": sorted(categories, key=lambda code: (-weight[code], code)), "proposals": None,
+                  "merged": recent_roadmaps(progress, first, categories, mine, today)}
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        print(f"tcw: recent roadmaps unavailable: {exc}", file=sys.stderr)
+    pulls = None
+    try:
+        pulls = open_pull_requests()
+        queue_details(entries, pulls)
+    except (OSError, URLError, ValueError, KeyError, TypeError) as exc:
+        print(f"tcw: review queue unavailable: {exc}", file=sys.stderr)
+    if recent is not None and pulls is not None:
+        try:
+            # Every open proposal, whatever its age: a roadmap may wait for weeks.
+            positions = queue_positions(pulls)
+            others = [pr for pr in pulls if pr["number"] not in numbers]
+            recent["proposals"] = [dict(item, queue=positions[item["number"]])
+                                   for item in roadmap_proposals(cache, others, set(first))]
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+            print(f"tcw: open proposals unavailable: {exc}", file=sys.stderr)
+    return recent
 
 
 def private_dir(directory):
@@ -522,33 +567,7 @@ def site_job(config, settings, offline, seed):
             changes = None
             status = 1
     if "progress" in keep and entries is not None:
-        categories = {entry["category"][0] for entry in entries if entry.get("category")} | {code for code, _ in areas}
-        mine = {roadmap_slug(entry["upstream"]) for entry in entries if entry["upstream"]}
-        numbers = {pr["number"] for entry in entries for pr in entry.get("submissions", ())}
-        try:
-            cache = cache_dir() / "TauCetiRoadmap.git"
-            first = roadmap_first_dates(cache)
-            # The category of most of my roadmaps first.
-            weight = Counter(entry["category"][0] for entry in entries if entry.get("category"))
-            recent = {"categories": sorted(categories, key=lambda code: (-weight[code], code)), "proposals": None,
-                      "merged": recent_roadmaps(keep["progress"], first, categories, mine, date.today())}
-        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
-            print(f"tcw: recent roadmaps unavailable: {exc}", file=sys.stderr)
-        pulls = None
-        try:
-            pulls = open_pull_requests()
-            queue_details(entries, pulls)
-        except (OSError, URLError, ValueError, KeyError, TypeError) as exc:
-            print(f"tcw: review queue unavailable: {exc}", file=sys.stderr)
-        if recent is not None and pulls is not None:
-            try:
-                since = (date.today() - timedelta(days=RECENT_DAYS)).isoformat()
-                window = [pr for pr in pulls if pr["created_at"][:10] >= since and pr["number"] not in numbers]
-                positions = queue_positions(pulls)
-                recent["proposals"] = [dict(item, queue=positions[item["number"]])
-                                       for item in roadmap_proposals(cache, window, set(first))]
-            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
-                print(f"tcw: open proposals unavailable: {exc}", file=sys.stderr)
+        recent = roadmap_news(entries, areas, keep["progress"], date.today())
     if update_personal and entries is not None:
         try:
             write_dashboard(personal, sources, entries, changes, True, areas, recent)

@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from urllib.error import URLError
 from unittest.mock import patch
 
 import tcw
@@ -169,7 +170,7 @@ class TCWTests(unittest.TestCase):
         pulls = [pr(3, 3, "awaiting-review"), pr(1, 1, "awaiting-review"), pr(2, 2, "awaiting-author"),
                  pr(4, 4, "awaiting-review", "administrative-hold"), pr(5, 5, draft=True), pr(6, 6)]
         queue = tcw.queue_positions(pulls)
-        self.assertEqual(queue[3], {"waiting": "review", "position": 2, "total": 2})
+        self.assertEqual(queue[3], {"waiting": "review", "older": 1, "total": 2})
         self.assertEqual(queue[2]["waiting"], "author")
         self.assertEqual(queue[4]["waiting"], "hold")
         self.assertEqual((queue[5]["waiting"], queue[6]["waiting"]), ("draft", "unlabelled"))
@@ -180,14 +181,22 @@ class TCWTests(unittest.TestCase):
                     "body": f"Verdict: {verdict} (roadmap `{roadmap}`)\n\nReviewed head: {head}\n"}
         comments = [comment("CHANGES NEEDED", "A", "aaa1111"), comment("APPROVE", "A", "bbb2222"),
                     comment("CHANGES NEEDED", "B", "aaa1111"), comment("APPROVE", "C", "bbb2222", user="someone")]
-        with patch.object(tcw, "get_json", return_value=comments):
+        pages = {1: [{"user": {"login": "someone"}, "body": ""}] * 100, 2: comments}
+        with patch.object(tcw, "get_json", side_effect=lambda url: pages[int(url.rsplit("page=", 1)[1])]):
             verdicts = tcw.ai_verdicts(7, "bbb2222" + "0" * 33)
         self.assertEqual(verdicts, [{"roadmap": "A", "verdict": "approve", "current": True},
                                     {"roadmap": "B", "verdict": "changes needed", "current": False}])
-        from dashboard import ai_text, queue_text
+        from dashboard import actual_wait, ai_text, queue_text
         self.assertEqual(ai_text(verdicts), "AI review: A accepted; B need changes. The latest commit is not reviewed yet.")
-        self.assertEqual(queue_text({"waiting": "review", "position": 2, "total": 11}),
-                         "waits for a review: 2nd of 11 waiting for review, oldest first")
+        self.assertEqual(ai_text([]), "No AI review verdict found.")
+        self.assertEqual(queue_text({"waiting": "review", "older": 2, "total": 11}),
+                         "by its label it waits for review, like 10 other pull requests, 2 of them older")
+        review = {"waiting": "review", "older": 0, "total": 1}
+        self.assertEqual(actual_wait(review, verdicts), "the AI review of its latest commit")
+        current = [dict(item, current=True) for item in verdicts]
+        self.assertEqual(actual_wait(review, current), "its author: the AI review asks for changes to B")
+        self.assertIn("human review", actual_wait(review, current[:1]))
+        self.assertEqual(actual_wait(dict(review, waiting="hold"), current), "the end of a maintainer hold")
 
     def test_proposals_are_pull_requests_adding_a_roadmap(self):
         import subprocess
@@ -216,15 +225,23 @@ class TCWTests(unittest.TestCase):
             write("TauCetiRoadmap/Old/README.md", "# Old, edited\n")
             run("add", "."); run("commit", "-q", "-m", "edit")
             run("update-ref", "refs/pull/2/head", "HEAD")
-            run("checkout", "-q", "main")
+            run("checkout", "-q", "main"); run("checkout", "-q", "-b", "bare")
+            write("TauCetiRoadmap/NoMeta/README.md", "# No metadata\n")
+            run("add", "."); run("commit", "-q", "-m", "no metadata")
+            run("update-ref", "refs/pull/4/head", "HEAD")
+            run("checkout", "-q", "--orphan", "alone")
+            write("TauCetiRoadmap/Alone/README.md", "# Alone\n")
+            run("add", "."); run("commit", "-q", "-m", "unrelated")
+            run("update-ref", "refs/pull/5/head", "HEAD")
+            run("checkout", "-q", "-f", "main")
             pulls = [{"number": n, "title": f"PR {n} ", "created_at": "2026-12-16T10:00:00Z",
-                      "html_url": f"https://github.com/x/{n}"} for n in (1, 2, 3)]
+                      "html_url": f"https://github.com/x/{n}"} for n in (1, 2, 3, 4, 5)]
             cache = Path(work) / "cache" / "TauCetiRoadmap.git"
             with patch.object(tcw, "ROADMAP_REPO", f"file://{origin}"):
                 first = tcw.roadmap_first_dates(cache)
                 found = tcw.roadmap_proposals(cache, pulls, set(first))
-            self.assertEqual(found, [{"number": 1, "title": "PR 1", "date": "2026-12-16",
-                                      "url": "https://github.com/x/1", "slugs": ["New"], "topics": ["math.PR"]}])
+            self.assertEqual([(item["number"], item["slugs"], item["topics"]) for item in found],
+                             [(4, ["NoMeta"], []), (1, ["New"], ["math.PR"])])
 
     def test_recent_section_groups_by_category(self):
         from dashboard import recent_section
@@ -239,14 +256,28 @@ class TCWTests(unittest.TestCase):
                     "slugs": ["X"], "topics": ["math.PR"]}
         other = dict(proposal, number=8, topics=["math.NT"])
         html = recent_section({"categories": ["math.PR"], "merged": [item], "proposals": [proposal, other]})
-        self.assertIn("1 merged · 1 proposed", html)
+        self.assertIn("1 merged · 1 waiting", html)
         self.assertIn("#7", html)
         self.assertNotIn("#8", html)
-        self.assertIn("2 roadmaps proposed in all areas", html)
-        proposal["queue"] = {"waiting": "review", "position": 3, "total": 9}
+        self.assertIn("2 roadmaps waiting in all areas", html)
+        proposal["queue"] = {"waiting": "review", "older": 2, "total": 9}
         html = recent_section({"categories": ["math.PR"], "merged": [], "proposals": [proposal]})
-        self.assertIn("review 3/9", html)
-        self.assertIn("1 roadmap proposed in all areas", html)
+        self.assertIn("review · 2 older", html)
+        self.assertIn("1 roadmap waiting in all areas", html)
+
+    def test_roadmap_news_survives_each_failure(self):
+        from datetime import date
+        entries = [{"upstream": "TauCetiRoadmap/Topic", "category": ("math.PR", "Probability"),
+                    "submissions": [{"number": 5, "title": "T", "state": "open"}]}]
+        progress = {"rows": []}
+        with patch.object(tcw, "roadmap_first_dates", return_value={}), \
+                patch.object(tcw, "open_pull_requests", side_effect=URLError("limit")), patch("sys.stderr"):
+            recent = tcw.roadmap_news(entries, [], progress, date(2026, 12, 17))
+        self.assertEqual((recent["categories"], recent["proposals"]), (["math.PR"], None))
+        self.assertNotIn("queue", entries[0]["submissions"][0])
+        with patch.object(tcw, "roadmap_first_dates", side_effect=OSError("no git")), \
+                patch.object(tcw, "open_pull_requests", return_value=[]), patch("sys.stderr"):
+            self.assertIsNone(tcw.roadmap_news(entries, [], progress, date(2026, 12, 17)))
 
     def test_first_dates_come_from_readme_additions(self):
         import subprocess
