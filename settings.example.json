@@ -1,12 +1,22 @@
 {
+  "output_dir": "../htdocs/tcw",
+  "areas": {
+    "math.PR": "Probability"
+  },
   "roadmaps": [
     {
       "title": "Map the Gaussian comparison API",
       "status": "in_progress",
       "upstream": "TauCetiRoadmap/GaussianComparisonInequalities",
       "milestones": [
-        {"title": "Read the roadmap and its latest report", "done": true},
-        {"title": "Identify reusable Mathlib lemmas", "done": false}
+        {
+          "title": "Read the roadmap and its latest report",
+          "done": true
+        },
+        {
+          "title": "Identify reusable Mathlib lemmas",
+          "done": false
+        }
       ],
       "next": "Compare the roadmap signatures with the existing Lean declarations."
     },
@@ -15,7 +25,10 @@
       "status": "planned",
       "due": "2027-01-31",
       "milestones": [
-        {"title": "Sketch the scope and dependencies", "done": false}
+        {
+          "title": "Sketch the scope and dependencies",
+          "done": false
+        }
       ],
       "next": "Write the outline before choosing target signatures."
     }

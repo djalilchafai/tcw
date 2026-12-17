@@ -1,2 +1,4 @@
-# Use the cron daemon's local timezone. Adjust the checkout and private settings paths.
-45 6 * * * /absolute/path/to/tcw/tcw-cron.sh --config /absolute/path/to/tcw-private/settings.json >> /absolute/path/to/tcw-private/cron.log 2>&1
+# Daily TCW publication at 06:31 in the cron daemon's local timezone.
+# Replace /absolute/path with your paths, then add this line with: crontab -e
+# For a remote web server, append your synchronization command, for example: ; unison PROFILE -batch
+31 6 * * * /absolute/path/to/tcw/tcw-cron.sh /absolute/path/to/site/tcw-private >> /absolute/path/to/site/tcw-private/cron.log 2>&1

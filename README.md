@@ -1,105 +1,89 @@
 # TCW · Tau Ceti Watch
 
 TCW builds a static dashboard for [Tau Ceti](https://github.com/TauCetiProject/TauCeti),
-a Lean 4 mathematics library downstream of Mathlib. The public page shows theorem,
-definition and instance counts, recent theorem growth, and roadmap assessment totals.
-The personal view adds locally tracked roadmaps, milestones, due dates and next actions.
+a Lean 4 mathematics library downstream of Mathlib. It puts the roadmaps you
+follow first, with their formalization percentage, main arXiv category, PRs and
+latest layer change, then the library's theorem, definition and instance counts,
+recent growth and roadmap coverage.
 
-Python 3.9 or later on a Unix-like system. Standard library only.
+![TCW dashboard built offline from the fictional example settings](docs/screenshot.png)
 
-## Public dashboard
+TCW requires Python 3.9 or later on a Unix-like system. It uses only the
+standard library. It is independent of the Tau Ceti project and released under
+the [MIT licence](LICENSE).
 
-Open [docs/index.html](docs/index.html) in a browser to see the bundled snapshot.
-Build from the current public feeds, or use the bundled snapshot offline.
+## Local settings
 
-```sh
-python3 tcw.py public --output /path/to/website/index.html
-python3 tcw.py public --offline
+Your roadmaps stay in an owner-only private directory, outside the repository
+and outside the published site. A typical web site layout is:
+
+```text
+site/
+├── htdocs/tcw/          public page, served at /tcw/
+└── tcw-private/         owner-only (0700)
+    ├── settings.json    your roadmaps (0600)
+    ├── personal.html    private view with milestones, next actions and notes
+    └── cron.log         log of the last runs (0600)
 ```
 
-With no output path, TCW writes `docs/index.html`. The output is a self-contained
-HTML file. A refresh error leaves the previous file available. Use a daily cron
-job to run the first command with absolute paths if you want regular updates.
+[`settings.example.json`](settings.example.json) is a fictional example.
 
-The [library counts](https://taucetiproject.org/data/library-counts.json) and
-[roadmap completion](https://taucetiproject.org/static/roadmap-completion.json) feeds
-each supply their own last full day and source commits. The dashboard identifies them
-individually. Roadmap layer counts follow [Tau Ceti’s reporting methodology](https://taucetiproject.org/structure.html#how-to-read-this-board).
-A layer reported done can differ in size from other layers, and assessments can lag
-the code or roadmap.
+| Key | Meaning |
+| --- | --- |
+| `output_dir` | Public directory for `index.html`. A relative path is resolved from the settings file's directory, for example `../htdocs/tcw`. |
+| `areas` | Optional map of arXiv codes to labels, for example `{"math.PR": "Probability"}`, linked to the filtered Tau Ceti roadmap board. |
+| `roadmaps` | The roadmaps you follow, described below. |
+| `publish_dir` | Optional copy of `index.html` to a web root on the same machine. |
 
-## Personal roadmaps
-
-Create your own settings from the fictional example. Edit the copy under your
-configuration directory.
-
-```sh
-config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/tcw"
-install -d -m 0700 "$config_dir"
-install -m 0600 settings.example.json "$config_dir/settings.json"
-python3 tcw.py personal
-```
-
-Open the file path printed by the command. By default this is
-`~/.local/state/tcw/personal.html`, or `$XDG_STATE_HOME/tcw/personal.html` if
-set. The output directory is owner-only and the HTML is written with mode 0600.
-Use `--config /absolute/path/settings.json` for another owner-only settings file
-outside the checkout. The public command does not read settings.
-
-Each entry in the `roadmaps` array needs a title and either a status or a list of
-submissions. Choose `planned`, `in_progress`, `in_review`, `blocked`, `done`,
-or `closed` for a manual status. Optional fields are:
+Each roadmap needs a `title` and either a `status` (`planned`, `in_progress`,
+`in_review`, `blocked`, `done` or `closed`) or a list of `submissions`.
 
 | Field | Meaning |
 | --- | --- |
-| `due` | Deadline in `YYYY-MM-DD`. Past deadlines are marked overdue unless the roadmap is done. |
-| `milestones` | A list of objects with a `title` and a boolean `done`. |
-| `next` | Next action. |
-| `notes` | Personal notes. |
-| `upstream` | Directory in TauCetiRoadmap, for example `TauCetiRoadmap/GaussianComparisonInequalities`. |
-| `submissions` | TauCetiRoadmap PRs with a numeric `number`, a `title`, and a `state` of `draft`, `open`, `merged`, or `closed`. Put the original submission first. Its PR state supplies the card status when there is no manual status. |
+| `upstream` | Directory in TauCetiRoadmap, for example `TauCetiRoadmap/GaussianComparisonInequalities`. It supplies the formalization percentage, category and layer changes. |
+| `submissions` | TauCetiRoadmap PRs with a `number`, a `title` and a `state` (`draft`, `open`, `merged` or `closed`), the original submission first. Their states are refreshed from GitHub. |
+| `due` | Deadline in `YYYY-MM-DD`. |
+| `milestones`, `next`, `notes` | Private: a list of `{"title", "done"}`, the next action and notes. They appear only in `personal.html`. |
 
-`python3 tcw.py personal --refresh` downloads the project-wide public feeds and
-looks up the listed public PR numbers on GitHub. For each linked roadmap it shows
-the latest dated net change in reported completed layers, where available. Your
-personal titles, notes, and milestones stay on your machine. The default personal
-command runs offline and displays the PR states saved in the settings.
+The public page shows titles, statuses, due dates, PRs and upstream data. The
+formalization percentage is the share of the roadmap's layers that Tau Ceti
+reports done, following its [reporting methodology](https://taucetiproject.org/structure.html#how-to-read-this-board).
+Assessments can lag the code. If GitHub refuses a request, for example over its
+anonymous rate limit, TCW keeps the PR states saved in the settings and says so.
 
-## Website and cron
-
-For a site with an `htdocs` document root, keep the personal settings, dashboard,
-and cron log in an owner-only `tcw-private` directory beside `htdocs`. Set the
-settings and log to mode 0600. Add these keys to the local JSON settings alongside
-`roadmaps`:
-
-| Key | Example | Meaning |
-| --- | --- | --- |
-| `output_dir` | `../htdocs/tcw` | Writes the local public `index.html`. |
-| `publish_dir` | `/var/www/example/htdocs/tcw` | Optionally copies that public `index.html` to a separate Apache site directory. |
-
-Relative paths are resolved from the directory containing the settings file.
-The personal dashboard is written beside the settings file.
+## Installation
 
 ```sh
-./tcw-cron.sh --config /path/to/tcw-private/settings.json --seed
-./tcw-cron.sh --config /path/to/tcw-private/settings.json
+git clone https://github.com/djalilchafai/tcw.git /absolute/path/to/tcw
+install -d -m 0700 /absolute/path/to/site/tcw-private
+install -m 0600 /absolute/path/to/tcw/settings.example.json /absolute/path/to/site/tcw-private/settings.json
+/absolute/path/to/tcw/tcw-cron.sh /absolute/path/to/site/tcw-private --offline
 ```
 
-The first command seeds missing pages from local data. The second refreshes
-them using the upstream feeds and GitHub. Add the entry from
-[crontab.example](crontab.example) to schedule that command in the cron daemon’s
-local timezone.
+`--offline` builds both pages from the bundled snapshot without network access.
+Without it, TCW reads the public Tau Ceti feeds and GitHub.
 
-To publish an existing build immediately:
+## Daily publication with cron
 
-```sh
-./tcw-cron.sh --config /path/to/tcw-private/settings.json --publish-only
+[`tcw-cron.sh`](tcw-cron.sh) takes the private directory, reads its
+`settings.json` and publishes to its `output_dir`. Add the line from
+[`crontab.example`](crontab.example) with `crontab -e`:
+
+```cron
+31 6 * * * /absolute/path/to/tcw/tcw-cron.sh /absolute/path/to/site/tcw-private >> /absolute/path/to/site/tcw-private/cron.log 2>&1
 ```
 
-## Checks
+If the web server is another machine, append your synchronization command to
+the same line, for example `; unison PROFILE -batch`.
+
+## Without settings
+
+`python3 tcw.py public [--offline] [--output FILE]` builds the project-wide
+dashboard alone, by default in `docs/index.html`. `python3 tcw.py personal`
+builds the private view from `~/.config/tcw/settings.json`.
+
+## Tests
 
 ```sh
 python3 -m unittest discover -s tests
 ```
-
-TCW is independent of the Tau Ceti project and is released under the [MIT licence](LICENSE).

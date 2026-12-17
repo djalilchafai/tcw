@@ -91,6 +91,74 @@ class TCWTests(unittest.TestCase):
             self.assertIn("&lt;Private &amp; text&gt;", personal.read_text(encoding="utf-8"))
             self.assertNotIn("Private", public.read_text(encoding="utf-8"))
 
+    def test_formalization_counts_reported_layers(self):
+        from dashboard import formalization_note
+        progress = {"rows": [
+            {"id": "TauCetiRoadmap/Topic", "states": ["done", "partial", "untouched", "untouched"],
+             "arxiv": "math.PR", "topic": "Probability"},
+            {"id": "TauCetiRoadmap/Fresh", "states": ["unassessed", "unassessed"]},
+        ]}
+        entries = [{"upstream": "TauCetiRoadmap/Topic"}, {"upstream": "TauCetiRoadmap/Fresh"},
+                   {"upstream": "TauCetiRoadmap/Missing"}, {"upstream": ""}]
+        tcw.formalization(progress, entries)
+        self.assertEqual(entries[0]["formalization"]["done"], 1)
+        self.assertEqual(entries[0]["category"], ("math.PR", "Probability"))
+        self.assertIsNone(entries[1]["category"])
+        from dashboard import category_link
+        self.assertIn('?area=math.PR"', category_link(entries[0]))
+        self.assertEqual(category_link(entries[1]), "")
+        note = formalization_note(entries[0])
+        self.assertIn("<strong>25%</strong>", note)
+        self.assertIn("1/4 done · 1 partial", note)
+        self.assertIn("Not yet assessed · 2 layers", formalization_note(entries[1]))
+        self.assertIn("Not on the roadmap board yet", formalization_note(entries[2]))
+        self.assertIn("Not on the roadmap board yet", formalization_note(entries[3]))
+
+    def test_github_failure_keeps_progress_and_saved_pr_states(self):
+        _, completion = upstream_fixtures()
+        entries = [{"upstream": "TauCetiRoadmap/Topic", "submissions": [{"number": 1, "title": "T", "state": "open"}]}]
+        progress = {"rows": [{"id": "TauCetiRoadmap/Topic", "states": ["done"], "arxiv": "math.PR", "topic": "Probability"}]}
+        def fake(url):
+            if url == tcw.PROGRESS_FEED:
+                return progress
+            raise OSError("HTTP Error 403: rate limit exceeded")
+        with patch.object(tcw, "get_json", side_effect=fake), patch("sys.stderr"):
+            changes = tcw.prepare_entries(entries, completion)
+        self.assertEqual(changes, {"Topic": ("2026-12-14", 0)})
+        self.assertEqual(entries[0]["category"], ("math.PR", "Probability"))
+        self.assertEqual(entries[0]["submissions"][0]["state"], "open")
+        self.assertNotIn("prs_live", entries[0])
+
+    def test_area_links_point_to_filtered_board(self):
+        areas = tcw.load_areas({"areas": {"math.PR": "Probability"}})
+        self.assertEqual(areas, [("math.PR", "Probability")])
+        with self.assertRaises(ValueError):
+            tcw.load_areas({"areas": {"Probability": "math.PR"}})
+        from dashboard import render
+        library, completion = upstream_fixtures()
+        page = render(tcw.public_data(library, completion), [], None, False, False, areas)
+        self.assertIn('href="https://taucetiproject.org/structure.html?area=math.PR">Probability roadmaps ↗</a>', page)
+        self.assertNotIn('?area=math.PR">Probability</a>', page)
+
+    def test_site_public_page_shows_local_roadmaps_first_without_private_fields(self):
+        with tempfile.TemporaryDirectory() as work:
+            private = Path(work) / "tcw-private"
+            private.mkdir(mode=0o700)
+            settings = private / "settings.json"
+            settings.write_text(
+                '{"output_dir":"../htdocs/tcw","roadmaps":[{"title":"My watched roadmap",'
+                '"status":"in_progress","next":"Secret next step","notes":"Secret note",'
+                '"milestones":[{"title":"Secret milestone","done":false}]}]}', encoding="utf-8")
+            settings.chmod(0o600)
+            self.assertEqual(tcw.main(["site", "--config", str(settings), "--offline"]), 0)
+            page = (Path(work) / "htdocs" / "tcw" / "index.html").read_text(encoding="utf-8")
+            self.assertIn("My watched roadmap", page)
+            self.assertLess(page.index('id="personal"'), page.index('id="library"'))
+            for secret in ("Secret next step", "Secret note", "Secret milestone", "Private view"):
+                self.assertNotIn(secret, page)
+            personal = (private / "personal.html").read_text(encoding="utf-8")
+            self.assertIn("Secret note", personal)
+
     def test_failed_live_refresh_leaves_last_public_dashboard(self):
         with tempfile.TemporaryDirectory() as work:
             existing = Path(work) / "index.html"

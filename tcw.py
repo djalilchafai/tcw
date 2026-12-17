@@ -20,6 +20,8 @@ ROOT = Path(__file__).resolve().parent
 PROJECT = "https://taucetiproject.org"
 LIBRARY_FEED = f"{PROJECT}/data/library-counts.json"
 ROADMAP_FEED = f"{PROJECT}/static/roadmap-completion.json"
+PROGRESS_FEED = f"{PROJECT}/static/progress.json"
+LAYER_STATES = ("done", "partial", "untouched", "unassessed")
 STATUSES = ("planned", "in_progress", "in_review", "blocked", "done", "closed")
 PR_STATES = ("draft", "open", "merged", "closed")
 PR_API = "https://api.github.com/repos/TauCetiProject/TauCetiRoadmap/pulls"
@@ -145,6 +147,19 @@ def load_settings(settings):
     return result
 
 
+def load_areas(settings):
+    """Read the optional {"math.PR": "Probability"} map of arXiv areas to link on the roadmap board."""
+    areas = settings.get("areas", {})
+    if not isinstance(areas, dict):
+        raise ValueError("'areas' must map arXiv codes such as math.PR to labels")
+    result = []
+    for code, label in areas.items():
+        if not re.fullmatch(r"[a-z-]+\.[A-Z]{2}", code) or not isinstance(label, str) or not label.strip():
+            raise ValueError("'areas' must map arXiv codes such as math.PR to nonempty labels")
+        result.append((code, label.strip()))
+    return result
+
+
 def refresh_submissions(entries):
     def read_pr(number):
         data = get_json(f"{PR_API}/{number}")
@@ -164,8 +179,7 @@ def refresh_submissions(entries):
 
 def last_layer_changes(completion, entries):
     """Return each watched roadmap's latest dated changes in the public event feed."""
-    watched = {entry["upstream"].removeprefix("TauCetiRoadmap/").removeprefix("Completed/")
-               for entry in entries if entry["upstream"]}
+    watched = {roadmap_slug(entry["upstream"]) for entry in entries if entry["upstream"]}
     latest = {}
     for event in completion["completion_events"]:
         if event["basis"] != "layers" or event["date"] > completion["last_full_day"]:
@@ -181,6 +195,28 @@ def last_layer_changes(completion, entries):
         elif day == previous_day:
             latest[roadmap] = day, units + event["units"]
     return latest
+
+
+def roadmap_slug(path):
+    return path.removeprefix("TauCetiRoadmap/").removeprefix("Completed/")
+
+
+def formalization(progress, entries):
+    """Set each watched roadmap's layer states from the public progress feed."""
+    rows, categories = {}, {}
+    for row in progress["rows"]:
+        category, _, slug = row["id"].partition("/")
+        if category in ("TauCetiRoadmap", "Completed"):
+            states = row["states"]
+            if any(state not in LAYER_STATES for state in states):
+                raise ValueError(f"unexpected layer state in {row['id']}")
+            rows[slug] = {state: states.count(state) for state in LAYER_STATES} | {"layers": len(states)}
+            if row.get("arxiv"):
+                categories[slug] = (row["arxiv"], row.get("topic") or row["arxiv"])
+    for entry in entries:
+        slug = roadmap_slug(entry["upstream"]) if entry["upstream"] else None
+        entry["formalization"] = rows.get(slug)
+        entry["category"] = categories.get(slug)
 
 
 def private_dir(directory):
@@ -217,14 +253,35 @@ def read_public_data(live):
         return public_data(library.result(), report), report
 
 
-def build_page(path, sources, entries=None):
-    snapshot, report = sources
-    changes = None
-    if report is not None and entries is not None:
-        changes = last_layer_changes(report, entries)
+def prepare_entries(entries, report):
+    """Refresh linked PRs once and return the latest layer changes when the feeds are live."""
+    if report is None:
+        return None
+    changes = last_layer_changes(report, entries)
+    formalization(get_json(PROGRESS_FEED), entries)
+    try:
         refresh_submissions(entries)
-    live = report is not None
-    write_page(path, render(snapshot, entries, changes, live), 0o644 if entries is None else 0o600)
+    except (OSError, URLError, ValueError, KeyError, TypeError) as exc:
+        # GitHub limits anonymous requests; keep the saved PR states and the rest of the live data.
+        print(f"tcw: PR refresh failed, using saved states: {exc}", file=sys.stderr)
+    else:
+        for entry in entries:
+            entry["prs_live"] = True
+    return changes
+
+
+def build_page(path, sources, entries=None, areas=()):
+    snapshot, report = sources
+    changes = None if entries is None else prepare_entries(entries, report)
+    write_page(path, render(snapshot, entries, changes, report is not None, areas=areas),
+               0o644 if entries is None else 0o600)
+    print(path)
+
+
+def write_dashboard(path, sources, entries, changes, private, areas=()):
+    snapshot, report = sources
+    write_page(path, render(snapshot, entries, changes, report is not None, private, areas),
+               0o600 if private else 0o644)
     print(path)
 
 
@@ -258,15 +315,27 @@ def site_job(config, settings, offline, publish_only, seed):
     if update_public or update_personal:
         sources = read_public_data(not (offline or seed))
     status = 0
-    if update_personal:
+    entries = changes = None
+    areas = []
+    if update_public or update_personal:
         try:
-            build_page(personal, sources, load_settings(settings))
+            areas = load_areas(settings)
+            entries = load_settings(settings)
+            changes = prepare_entries(entries, sources[1])
+        except (OSError, URLError, ValueError, KeyError, TypeError) as exc:
+            # Keep the saved PR states if GitHub or the feeds fail.
+            print(f"tcw roadmaps: {exc}", file=sys.stderr)
+            changes = None
+            status = 1
+    if update_personal and entries is not None:
+        try:
+            write_dashboard(personal, sources, entries, changes, True, areas)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f"tcw personal: {exc}", file=sys.stderr)
             status = 1
     try:
         if update_public:
-            build_page(public, sources)
+            write_dashboard(public, sources, entries, changes, False, areas)
         if mirror is not None and mirror != public:
             write_page(mirror, public.read_text(encoding="utf-8"), 0o644)
             print(mirror)
@@ -314,7 +383,7 @@ def main(argv=None):
             if path == config:
                 raise ValueError("the personal config cannot be the dashboard output file")
             entries = load_settings(settings)
-            build_page(path, read_public_data(args.refresh), entries)
+            build_page(path, read_public_data(args.refresh), entries, load_areas(settings))
     except (OSError, URLError, ValueError, KeyError, TypeError) as exc:
         parser.exit(1, f"tcw: {exc}\n")
     return 0

@@ -1,6 +1,9 @@
 #!/bin/sh
-# Usage: tcw-cron.sh --config /path/to/tcw-private/settings.json
+# Usage: tcw-cron.sh /absolute/path/to/tcw-private [tcw.py site options]
+# Reads tcw-private/settings.json and publishes to its output_dir.
 set -eu
 app=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-printf 'TCW refresh %s\n' "$(date --iso-8601=seconds)"
-exec /usr/bin/python3 "$app/tcw.py" site "$@"
+private=${1:?usage: tcw-cron.sh PRIVATE_DIR [tcw.py site options]}
+shift
+printf 'TCW refresh %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')"
+exec /usr/bin/python3 "$app/tcw.py" site --config "$private/settings.json" "$@"

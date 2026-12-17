@@ -8,6 +8,7 @@ from urllib.parse import quote
 
 PROJECT = "https://taucetiproject.org"
 GH = "https://github.com/TauCetiProject"
+REPO = "https://github.com/djalilchafai/tcw"
 STATUS = {
     "planned": ("Planned", "neutral"),
     "in_progress": ("In progress", "cyan"),
@@ -96,57 +97,92 @@ def project_overview(data):
 </div>"""
 
 
-def upstream_note(path, changes):
-    if not path:
+def upstream_url(path):
+    return f"{GH}/TauCetiRoadmap/blob/main/{quote(path)}/README.md"
+
+
+def layer_change(path, changes):
+    if not path or changes is None:
         return ""
-    base = f"{GH}/TauCetiRoadmap/blob/main/{quote(path)}/README.md"
-    label = link(base, "Upstream roadmap ↗")
-    if changes is None:
-        return f'<p class="upstream">{label}</p>'
     slug = path.split("/", 1)[1]
     if slug not in changes:
-        evidence = "No recorded layer change in the public feed."
-    else:
-        day, units = changes[slug]
-        evidence = f"Latest recorded layer change {units:+,} net · {dated(day)}."
-    return f'<p class="upstream">{label} <span>{evidence}</span></p>'
+        return '<span class="rm-change" title="Latest net change in reported done layers">No layer change yet</span>'
+    day, units = changes[slug]
+    return (f'<span class="rm-change" title="Latest net change in reported done layers">'
+            f'{units:+,} layer{"s" if abs(units) != 1 else ""} · {dated(day)}</span>')
 
 
-def personal_card(entry, changes):
+def formalization_note(entry):
+    if "formalization" not in entry:
+        return '<div class="formalization"></div>'
+    counts = entry["formalization"]
+    if not counts or not counts["layers"]:
+        return '<div class="formalization muted">Not on the roadmap board yet</div>'
+    total = counts["layers"]
+    if counts["unassessed"] == total:
+        return f'<div class="formalization muted">Not yet assessed · {total} layers</div>'
+    percent = round(100 * counts["done"] / total)
+    details = [f'{counts["done"]}/{total} done']
+    details += [f'{counts[state]} {state}' for state in ("partial", "unassessed") if counts[state]]
+    return (f'<div class="formalization"><strong>{percent}%</strong>'
+            f'<progress aria-label="Layers reported done" value="{counts["done"]}" max="{total}"></progress>'
+            f'<span>{" · ".join(details)}</span></div>')
+
+
+def category_link(entry):
+    if not entry.get("category"):
+        return ""
+    code, topic = entry["category"]
+    tip = escape(f"Main category: {code} · {topic}", quote=True)
+    return (f'<a class="category" href="{PROJECT}/structure.html?area={quote(code)}" title="{tip}" '
+            f'aria-label="{tip}">{escape(code)}</a>')
+
+
+def personal_card(entry, changes, private=True):
     submissions = entry["submissions"]
     label, color = STATUS[entry["status"]] if entry["status"] else PR_STATUS[submissions[0]["state"]]
     due = ""
     if entry["due"]:
         overdue = label not in ("Done", "Merged", "Closed", "Closed without merge") and date.fromisoformat(entry["due"]) < date.today()
-        due = f'<span class="{"coral" if overdue else "neutral"}">{"Overdue" if overdue else "Due"} {dated(entry["due"])}</span>'
-    milestones = entry["milestones"]
-    progress = ""
-    if milestones:
-        done = sum(checked for _, checked in milestones)
-        items = "".join(f'<li>{"✓" if checked else "○"} {escape(name)}</li>' for name, checked in milestones)
-        progress = (f'<div class="checklist"><progress aria-label="Milestones completed" value="{done}" '
-                    f'max="{len(milestones)}"></progress><p>{done} / {len(milestones)} milestones</p>'
-                    f'<ul>{items}</ul></div>')
-    next_action = f'<p><strong>Next</strong> {escape(entry["next"])}</p>' if entry["next"] else ""
-    notes = f'<p class="notes">{escape(entry["notes"])}</p>' if entry["notes"] else ""
-    pull_rows = []
+        due = f' <span class="pill {"coral" if overdue else "neutral"}">{"Overdue" if overdue else "Due"} {dated(entry["due"])}</span>'
+    on_board = entry["upstream"] and (not submissions or submissions[0]["state"] == "merged")
+    if on_board:
+        title = link(upstream_url(entry["upstream"]), entry["title"])
+    elif submissions:
+        title = link(f'{ROADMAP_PULLS}/{submissions[0]["number"]}', entry["title"])
+    else:
+        title = escape(entry["title"])
+    chips = []
     for submission in submissions:
         pr_label, pr_color = PR_STATUS[submission["state"]]
         number = submission["number"]
-        pr_link = link(f"{ROADMAP_PULLS}/{number}", f"#{number} {submission['title']}")
-        pull_rows.append(f'<li>{pr_link} <span class="pill {pr_color}">{pr_label}</span></li>')
-    pulls = f'<ul class="submissions">{"".join(pull_rows)}</ul>' if pull_rows else ""
-    upstream = ""
-    if not submissions or submissions[0]["state"] == "merged":
-        upstream = upstream_note(entry["upstream"], changes)
-    return f"""<article class="panel personal-card">
-<div class="personal-meta"><span class="pill {color}">{label}</span>{due}</div>
-<h3>{escape(entry["title"])}</h3>
-{progress}{next_action}{notes}{pulls}{upstream}
-</article>"""
+        tip = escape(f"#{number} {submission['title']} · {pr_label}", quote=True)
+        chips.append(f'<a class="pill {pr_color}" href="{ROADMAP_PULLS}/{number}" title="{tip}" aria-label="{tip}">#{number}</a>')
+    extras = ""
+    if private:
+        milestones = entry["milestones"]
+        if milestones:
+            done = sum(checked for _, checked in milestones)
+            items = "".join(f'<li>{"✓" if checked else "○"} {escape(name)}</li>' for name, checked in milestones)
+            extras += f'<div class="checklist"><p>{done} / {len(milestones)} milestones</p><ul>{items}</ul></div>'
+        if entry["next"]:
+            extras += f'<p><strong>Next</strong> {escape(entry["next"])}</p>'
+        if entry["notes"]:
+            extras += f'<p class="notes">{escape(entry["notes"])}</p>'
+    extras = f'<div class="rm-extras">{extras}</div>' if extras else ""
+    return f"""<article class="roadmap-row">
+<div class="rm-title"><h3>{title}</h3>{category_link(entry)}<span class="pill {color}">{label}</span>{due}</div>
+{formalization_note(entry)}
+<div class="rm-prs">{"".join(chips)}</div>
+{layer_change(entry["upstream"] if on_board else "", changes)}
+{extras}</article>"""
 
 
-def personal_section(entries, changes):
+def area_links(areas):
+    return "".join(link(f"{PROJECT}/structure.html?area={quote(code)}", f"{label} roadmaps ↗") for code, label in areas)
+
+
+def personal_section(entries, changes, private=True, areas=()):
     counts = Counter(entry["status"] for entry in entries if entry["status"])
     pr_counts = Counter(pr["state"] for entry in entries for pr in entry["submissions"])
     totals = " ".join(
@@ -155,20 +191,23 @@ def personal_section(entries, changes):
         + [f'<span class="pill {color}">{pr_counts[key]} {label.lower()} PR{"s" if pr_counts[key] != 1 else ""}</span>'
            for key, (label, color) in PR_STATUS.items() if pr_counts[key]]
     )
-    cards = "".join(personal_card(entry, changes) for entry in entries)
+    rows = "".join(personal_card(entry, changes, private) for entry in entries)
     evidence = ""
     if pr_counts:
-        evidence = "<p>PR states come from your settings snapshot.</p>" if changes is None else "<p>PR states fetched from GitHub.</p>"
-    return f"""<section id="personal" class="personal-section">
-<div class="panel-top"><h2>Personal roadmaps</h2><span class="pill neutral">Private view</span></div>
-<div class="personal-totals">{totals}</div>
-{evidence}
-<div class="personal-grid">{cards or '<p>No roadmaps configured.</p>'}</div>
+        live_prs = all(entry.get("prs_live") for entry in entries if entry["submissions"])
+        evidence = "PR states from GitHub" if live_prs else "PR states from your settings"
+        evidence = f'<span class="evidence">{evidence}</span>'
+    private_pill = '<span class="pill neutral">Private view</span>' if private else ""
+    return f"""<section id="personal" class="personal-section panel">
+<div class="panel-top"><h2>{"Personal roadmaps" if private else "My roadmaps"}</h2>
+<div class="personal-totals">{private_pill}{totals}{evidence}{area_links(areas)}</div></div>
+<div class="roadmap-list">{rows or '<p>No roadmaps configured.</p>'}</div>
 </section>"""
 
 
-def render(data, entries, changes, live):
-    personal = "" if entries is None else personal_section(entries, changes)
+def render(data, entries, changes, live, private=True, areas=()):
+    """Show the roadmaps in entries first; a public page omits milestones, next actions and notes."""
+    personal = "" if entries is None else personal_section(entries, changes, private, areas)
     personal_nav = "" if entries is None else '<a href="#personal">My roadmaps</a>'
     origin = "Published feeds" if live else "Bundled snapshot"
     counts_feed = link(f"{PROJECT}/data/library-counts.json", "Library counts JSON")
@@ -183,15 +222,16 @@ def render(data, entries, changes, live):
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>Tau Ceti Watch{" · Personal" if entries is not None else ""}</title>
+<title>Tau Ceti Watch{" · Personal" if entries is not None and private else ""}</title>
 <style>{css}</style>
 </head>
 <body>
 <header class="site-header">
   <div class="shell header-layout">
     <a class="brand" href="#top"><span class="brand-icon" aria-hidden="true">τ</span> Tau Ceti Watch</a>
-    <nav aria-label="Dashboard"><a href="#library">Library</a><a href="#roadmaps">Roadmaps</a>{personal_nav}</nav>
-    <a class="project-link" href="{GH}/TauCeti" aria-label="Tau Ceti on GitHub">Tau Ceti on GitHub ↗</a>
+    <nav aria-label="Dashboard"><a href="#library">Library</a><a href="{PROJECT}/structure.html">Roadmaps</a>{personal_nav}</nav>
+    <a class="project-link" href="{GH}/TauCeti" aria-label="Tau Ceti on GitHub">Tau Ceti ↗</a>
+    <a class="project-link repo-link" href="{REPO}" aria-label="TCW on GitHub">GitHub</a>
   </div>
 </header>
 <main id="top" class="shell">
