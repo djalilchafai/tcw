@@ -10,7 +10,8 @@ recent growth and roadmap coverage.
 
 TCW requires Python 3.9 or later on a Unix-like system. It uses only the
 standard library. It is independent of the Tau Ceti project and released under
-the [MIT licence](LICENSE).
+the [MIT licence](LICENSE). The tab icon `favicon.png` adapts the Tau Ceti
+icon, which belongs to the Tau Ceti project and is not covered by the MIT licence.
 
 ## Local settings
 

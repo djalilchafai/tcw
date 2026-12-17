@@ -1,11 +1,22 @@
 """Render TCW as a self-contained HTML page."""
 
+import base64
 from collections import Counter
 from datetime import date
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
 
+def favicon_link():
+    """Embed favicon.png in each page so archives need no extra file."""
+    path = Path(__file__).with_name("favicon.png")
+    if not path.is_file():
+        return ""
+    data = base64.b64encode(path.read_bytes()).decode("ascii")
+    return f'<link rel="icon" type="image/png" href="data:image/png;base64,{data}">'
+
+
+FAVICON_LINK = favicon_link()
 PROJECT = "https://taucetiproject.org"
 GH = "https://github.com/TauCetiProject"
 REPO = "https://github.com/djalilchafai/tcw"
@@ -222,6 +233,7 @@ def render(data, entries, changes, live, private=True, areas=()):
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
+{FAVICON_LINK}
 <title>Tau Ceti Watch{" · Personal" if entries is not None and private else ""}</title>
 <style>{css}</style>
 </head>
