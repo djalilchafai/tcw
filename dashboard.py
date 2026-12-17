@@ -189,7 +189,7 @@ def details_panel(entry):
 
 def recent_row(item):
     url = f"{GH}/TauCetiRoadmap/blob/main/{quote(item['id'])}/README.md"
-    title = item["title"][:1].upper() + item["title"][1:]
+    title = capitalized(item["title"])
     if item["unassessed"] == item["layers"]:
         state = f'{item["layers"]} layers · not yet assessed'
     else:
@@ -200,36 +200,104 @@ def recent_row(item):
             f'{link(url, title)}<span class="muted">{state}</span></li>')
 
 
+# What an open pull request waits for (keys from tcw.WAITING_LABELS): sentence, short form.
+WAITING = {
+    "review": ("a review", "review"),
+    "author": ("its author, after a review asked for changes", "author"),
+    "approval": ("a human approval, the AI review having found no errors", "human approval"),
+    "dependencies": ("the pull requests it depends on", "dependencies"),
+    "scope": ("a maintainer's scope check", "scope check"),
+    "hold": ("the end of a maintainer hold", "maintainer hold"),
+    "draft": ("its author: it is a draft", "draft"),
+    "unlabelled": ("the awaiting-review label, without which reviewers may not see it", "no label"),
+}
+VERDICTS = {"approve": "accepted", "changes needed": "need changes"}
+
+
+def ordinal(n):
+    suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
+def queue_text(queue):
+    sentence, short = WAITING.get(queue["waiting"], (queue["waiting"], queue["waiting"]))
+    return (f'waits for {escape(sentence)}: {ordinal(queue["position"])} of {queue["total"]} '
+            f'waiting for {escape(short)}, oldest first')
+
+
+def ai_text(verdicts):
+    if not verdicts:
+        return "No AI review yet."
+    groups = {}
+    for item in verdicts:
+        groups.setdefault(VERDICTS.get(item["verdict"], item["verdict"]), []).append(item["roadmap"])
+    parts = [f'{", ".join(escape(name) for name in names)} {verdict}' for verdict, names in groups.items()]
+    stale = "" if all(item["current"] for item in verdicts) else " The latest commit is not reviewed yet."
+    return f'AI review: {"; ".join(parts)}.{stale}'
+
+
+def waiting_panel(entry):
+    lines = []
+    for submission in entry["submissions"]:
+        queue = submission.get("queue")
+        if not queue:
+            continue
+        number = submission["number"]
+        lines.append(f'<p><a href="{ROADMAP_PULLS}/{number}">#{number}</a> {queue_text(queue)}. '
+                     f'{ai_text(submission.get("ai", []))}</p>')
+    return f'<div class="rm-waiting">{"".join(lines)}</div>' if lines else ""
+
+
+def proposal_row(item):
+    queue = item.get("queue")
+    waiting = ""
+    if queue:
+        short = WAITING.get(queue["waiting"], (queue["waiting"],) * 2)[1]
+        waiting = f' · {escape(short)} {queue["position"]}/{queue["total"]}'
+    tip = escape(queue_text(queue), quote=True) if queue else ""
+    return (f'<li><span class="recent-date">{dated(item["date"])}</span>'
+            f'{link(item["url"], item["title"])}<span class="muted" title="{tip}">#{item["number"]}{waiting}</span></li>')
+
+
+def capitalized(text):
+    return text[:1].upper() + text[1:]
+
+
 def recent_section(recent):
     if not recent or not recent["categories"]:
         return ""
+    proposals = recent.get("proposals")
     groups = []
     for code in recent["categories"]:
-        items = [item for item in recent["merged"] if item["arxiv"] == code]
+        merged = [item for item in recent["merged"] if item["arxiv"] == code]
+        proposed = [item for item in proposals or () if code in item["topics"]]
         board = link(f"{PROJECT}/structure.html?area={quote(code)}", code, "category")
-        if not items:
-            groups.append(f'<p class="recent-group">{board} <span class="muted">none</span></p>')
+        if not merged and not proposed:
+            groups.append(f'<p class="recent-group">{board} <span class="muted">nothing new</span></p>')
             continue
-        latest = ", ".join(escape(item["title"][:1].upper() + item["title"][1:]) for item in items[:RECENT_PREVIEW])
-        more = "…" if len(items) > RECENT_PREVIEW else ""
-        groups.append(f'<details class="recent-group"><summary>{board} <strong>{len(items)} new</strong> '
-                      f'<span class="muted">· latest: {latest}{more}</span></summary>'
-                      f'<ul class="recent-list">{"".join(recent_row(item) for item in items)}</ul></details>')
-    proposals = recent.get("proposals")
-    search = link(PROPOSALS, "all open pull requests ↗")
+        counts = [f"{len(merged)} merged"] + ([f"{len(proposed)} proposed"] if proposals is not None else [])
+        newest = sorted(proposed + merged, key=lambda item: item["date"], reverse=True)[:RECENT_PREVIEW]
+        latest = ", ".join(escape(capitalized(item["title"])) for item in newest)
+        more = "…" if len(merged) + len(proposed) > RECENT_PREVIEW else ""
+        lists = ""
+        if proposed:
+            lists += f'<h3>Proposed, open pull requests</h3><ul class="recent-list">{"".join(map(proposal_row, proposed))}</ul>'
+        if merged:
+            lists += f'<h3>Merged</h3><ul class="recent-list">{"".join(map(recent_row, merged))}</ul>'
+        groups.append(f'<details class="recent-group"><summary>{board} <strong>{" · ".join(counts)}</strong> '
+                      f'<span class="muted">· latest: {latest}{more}</span></summary>{lists}</details>')
+    pulls = link(PROPOSALS, "open pull requests ↗")
     if proposals is None:
-        groups.append(f'<p class="recent-group muted">Open proposals: unavailable now, see {search}.</p>')
+        note = f"Proposals are unavailable now (GitHub limit?); see the {pulls}."
     else:
-        rows = "".join(f'<li><span class="recent-date">{dated(item["date"])}</span>'
-                       f'{link(item["url"], item["title"])}<span class="muted">#{item["number"]}</span></li>'
-                       for item in proposals)
-        groups.append(f'<details class="recent-group"><summary><strong>{len(proposals)} open proposal{"" if len(proposals) == 1 else "s"}</strong> '
-                      f'<span class="muted">in all areas: a roadmap gets its category when merged</span></summary>'
-                      f'<ul class="recent-list">{rows}</ul><p class="muted">Selected by title; see also {search}.</p></details>')
+        note = f"{len(proposals)} roadmap{"" if len(proposals) == 1 else "s"} proposed in all areas; see also the {pulls}."
     return f"""<section id="recent" class="panel recent-section">
 <div class="panel-top"><h2>New roadmaps in my categories</h2>
-<div class="personal-totals"><span class="evidence">Last {RECENT_DAYS} days. Merged roadmaps are dated by the commit adding their README.</span></div></div>
+<div class="personal-totals"><span class="evidence">Last {RECENT_DAYS} days</span></div></div>
 {"".join(groups)}
+<p class="muted">Merged roadmaps are dated by the commit adding their README, proposals by their pull request,
+whose roadmap category comes from its metadata; for each, what it waits for and its rank among
+the open pull requests waiting for the same thing, oldest first (reviewers are not bound to this order). {note}</p>
 </section>"""
 
 
@@ -270,7 +338,7 @@ def personal_card(entry, changes, private=True):
 {formalization_note(entry)}
 <div class="rm-prs">{"".join(chips)}</div>
 {layer_change(entry["upstream"] if on_board else "", changes)}
-{details_panel(entry)}{extras}</article>"""
+{waiting_panel(entry)}{details_panel(entry)}{extras}</article>"""
 
 
 def area_links(areas):

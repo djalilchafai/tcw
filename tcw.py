@@ -14,7 +14,6 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from urllib.error import URLError
-from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from dashboard import render
@@ -31,10 +30,20 @@ LAYER_STATES = ("done", "partial", "untouched", "unassessed")
 STATUSES = ("planned", "in_progress", "in_review", "blocked", "done", "closed")
 PR_STATES = ("draft", "open", "merged", "closed")
 PR_API = "https://api.github.com/repos/TauCetiProject/TauCetiRoadmap/pulls"
-SEARCH_API = "https://api.github.com/search/issues"
-# Open pull requests whose title mentions a roadmap but that do not propose one.
-NOT_PROPOSAL = re.compile(r"^(progress:|meta:|ci:|chore:|fix:|review|apply|remove|close|record|specify|rename|move)"
-                          r"|roadmap ids|roadmaps\b", re.IGNORECASE)
+ISSUES_API = "https://api.github.com/repos/TauCetiProject/TauCetiRoadmap/issues"
+REVIEW_BOT = "tauceti-roadmap-app[bot]"
+# What an open pull request waits for, from its labels (CONTRIBUTING.md of TauCetiRoadmap);
+# the first matching label wins.
+WAITING_LABELS = (
+    ("administrative-hold", "hold"),
+    ("possibly-out-of-scope", "scope"),
+    ("borderline-topic", "scope"),
+    ("awaiting-dependencies", "dependencies"),
+    ("awaiting-author", "author"),
+    ("awaiting-human-approval", "approval"),
+    ("ai-found-no-errors", "approval"),
+    ("awaiting-review", "review"),
+)
 UPSTREAM_PATH = re.compile(r"(?:TauCetiRoadmap|Completed)/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*")
 ROADMAP_FIELDS = (
     "roadmaps", "completed_roadmaps", "layers", "completed_layers",
@@ -251,11 +260,14 @@ def cache_dir():
     return xdg_dir("XDG_CACHE_HOME", ".cache") / "tcw"
 
 
+def git(*args, stdin=None, check=True):
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    return subprocess.run(["git", *args], check=check, capture_output=True, text=True, timeout=300,
+                          env=env, input=stdin).stdout
+
+
 def roadmap_first_dates(cache):
     """Date each roadmap by the commit adding its README, from a blobless clone of TauCetiRoadmap."""
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-    def git(*args):
-        return subprocess.run(["git", *args], check=True, capture_output=True, text=True, timeout=300, env=env).stdout
     if not (cache / "HEAD").is_file():
         cache.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         git("clone", "-q", "--bare", "--filter=blob:none", "--single-branch", ROADMAP_REPO, str(cache))
@@ -291,23 +303,110 @@ def recent_roadmaps(progress, first, categories, exclude, today, days=RECENT_DAY
     return sorted(result, key=lambda item: (item["date"], item["title"]), reverse=True)
 
 
-def roadmap_proposals(items, exclude=()):
-    """Open pull requests that propose a roadmap, newest first, from a GitHub search."""
-    result = []
-    for item in items:
-        title = item["title"].strip()
-        if "roadmap" not in title.lower() or NOT_PROPOSAL.search(title) or item["number"] in exclude:
+def open_pull_requests(pages=10):
+    """Every open TauCetiRoadmap pull request, oldest first."""
+    found = []
+    for page in range(1, pages + 1):
+        batch = get_json(f"{PR_API}?state=open&sort=created&direction=asc&per_page=100&page={page}")
+        found += batch
+        if len(batch) < 100:
+            return found
+    raise ValueError(f"more than {100 * pages} open pull requests")
+
+
+def waiting_for(pr):
+    if pr.get("draft"):
+        return "draft"
+    labels = {label["name"] for label in pr.get("labels", ())}
+    return next((key for label, key in WAITING_LABELS if label in labels), "unlabelled")
+
+
+def queue_positions(pulls):
+    """Each open pull request's wait and rank among those waiting for the same thing, oldest first."""
+    groups = {}
+    for pr in sorted(pulls, key=lambda pr: (pr["created_at"], pr["number"])):
+        groups.setdefault(waiting_for(pr), []).append(pr["number"])
+    return {number: {"waiting": key, "position": rank, "total": len(numbers)}
+            for key, numbers in groups.items() for rank, number in enumerate(numbers, 1)}
+
+
+def ai_verdicts(number, head):
+    """Latest AI review verdict per roadmap of a pull request, and whether it covers the current head."""
+    comments = get_json(f"{ISSUES_API}/{number}/comments?per_page=100")
+    latest = {}
+    for comment in comments:
+        if comment["user"]["login"] != REVIEW_BOT:
             continue
-        result.append({"number": item["number"], "title": title, "date": item["created_at"][:10],
-                       "url": item["html_url"]})
-    return sorted(result, key=lambda item: (item["date"], item["number"]), reverse=True)
+        verdict = re.search(r"Verdict: ([A-Z][A-Z ]*[A-Z]) \(roadmap `([^`]+)`\)", comment["body"])
+        reviewed = re.search(r"Reviewed head: ([0-9a-f]{7,40})", comment["body"])
+        if verdict:
+            latest[verdict[2]] = {"roadmap": verdict[2], "verdict": verdict[1].lower(),
+                                  "current": bool(reviewed and head.startswith(reviewed[1]))}
+    return sorted(latest.values(), key=lambda item: item["roadmap"])
 
 
-def open_proposals(today, exclude=(), days=RECENT_DAYS):
-    since = (today - timedelta(days=days)).isoformat()
-    query = f"repo:TauCetiProject/TauCetiRoadmap is:pr is:open in:title roadmap created:>={since}"
-    found = get_json(f"{SEARCH_API}?{urlencode({'q': query, 'per_page': 100})}")
-    return roadmap_proposals(found["items"], exclude)
+def queue_details(entries, pulls):
+    """Attach the wait, the queue rank and the AI verdicts to my open pull requests."""
+    positions = queue_positions(pulls)
+    heads = {pr["number"]: pr["head"]["sha"] for pr in pulls}
+    for entry in entries:
+        for submission in entry["submissions"]:
+            number = submission["number"]
+            if number in positions:
+                submission["queue"] = positions[number]
+                submission["ai"] = ai_verdicts(number, heads[number])
+
+
+def roadmap_proposals(cache, pulls, known):
+    """Open pull requests adding the README of a roadmap not yet on main, with their arXiv topics.
+
+    Fetches the pull request heads into the blobless clone, finds the README files each one adds,
+    then reads the topic in metadata.toml (only these small files are downloaded).
+    """
+    available = set()
+    for line in git("-C", str(cache), "ls-remote", "origin", "refs/pull/*/head").splitlines():
+        number = line.split("refs/pull/", 1)[1].split("/", 1)[0]
+        if number.isdigit():
+            available.add(int(number))
+    numbers = [pr["number"] for pr in pulls if pr["number"] in available]
+    for line in git("-C", str(cache), "for-each-ref", "--format=%(refname)", "refs/pull").splitlines():
+        if int(line.rsplit("/", 1)[1]) not in numbers:
+            git("-C", str(cache), "update-ref", "-d", line)
+    if numbers:
+        git("-C", str(cache), "fetch", "-q", "--no-tags", "--filter=blob:none", "origin",
+            *[f"+refs/pull/{n}/head:refs/pull/{n}" for n in numbers])
+    proposals, blobs = [], {}
+    for pr in pulls:
+        if pr["number"] not in numbers:
+            continue
+        ref = f"refs/pull/{pr['number']}"
+        base = git("-C", str(cache), "merge-base", "main", ref, check=False).strip()
+        if not base:
+            continue
+        added = git("-C", str(cache), "diff", "--name-only", "--diff-filter=A", base, ref, "--",
+                    "TauCetiRoadmap/*/README.md").split()
+        slugs = [path.split("/")[1] for path in added if path.count("/") == 2 and path.split("/")[1] not in known]
+        if not slugs:
+            continue
+        metadata = {}
+        for slug in slugs:
+            entry = git("-C", str(cache), "ls-tree", ref, f"TauCetiRoadmap/{slug}/metadata.toml").split()
+            if entry:
+                metadata[slug] = entry[2]
+                blobs[entry[2]] = None
+        proposals.append({"number": pr["number"], "title": pr["title"].strip(), "date": pr["created_at"][:10],
+                          "url": pr["html_url"], "slugs": slugs, "metadata": metadata})
+    if blobs:
+        git("-C", str(cache), "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags",
+            "--no-write-fetch-head", "--filter=blob:none", "origin", *blobs)
+        output = git("-C", str(cache), "cat-file", "--batch", stdin="\n".join(blobs) + "\n")
+        for oid, text in re.findall(r"^([0-9a-f]{40}) blob \d+\n(.*?)(?=^[0-9a-f]{40} blob |\Z)", output, re.S | re.M):
+            topic = re.search(r'^topic\s*=\s*"([^"]+)"', text, re.M)
+            blobs[oid] = topic[1] if topic else None
+    for proposal in proposals:
+        metadata = proposal.pop("metadata")
+        proposal["topics"] = sorted({blobs[oid] for oid in metadata.values() if blobs.get(oid)})
+    return sorted(proposals, key=lambda item: (item["date"], item["number"]), reverse=True)
 
 
 def private_dir(directory):
@@ -427,17 +526,28 @@ def site_job(config, settings, offline, seed):
         mine = {roadmap_slug(entry["upstream"]) for entry in entries if entry["upstream"]}
         numbers = {pr["number"] for entry in entries for pr in entry.get("submissions", ())}
         try:
-            first = roadmap_first_dates(cache_dir() / "TauCetiRoadmap.git")
+            cache = cache_dir() / "TauCetiRoadmap.git"
+            first = roadmap_first_dates(cache)
             # The category of most of my roadmaps first.
             weight = Counter(entry["category"][0] for entry in entries if entry.get("category"))
             recent = {"categories": sorted(categories, key=lambda code: (-weight[code], code)), "proposals": None,
                       "merged": recent_roadmaps(keep["progress"], first, categories, mine, date.today())}
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
             print(f"tcw: recent roadmaps unavailable: {exc}", file=sys.stderr)
-        if recent is not None:
+        pulls = None
+        try:
+            pulls = open_pull_requests()
+            queue_details(entries, pulls)
+        except (OSError, URLError, ValueError, KeyError, TypeError) as exc:
+            print(f"tcw: review queue unavailable: {exc}", file=sys.stderr)
+        if recent is not None and pulls is not None:
             try:
-                recent["proposals"] = open_proposals(date.today(), numbers)
-            except (OSError, URLError, ValueError, KeyError, TypeError) as exc:
+                since = (date.today() - timedelta(days=RECENT_DAYS)).isoformat()
+                window = [pr for pr in pulls if pr["created_at"][:10] >= since and pr["number"] not in numbers]
+                positions = queue_positions(pulls)
+                recent["proposals"] = [dict(item, queue=positions[item["number"]])
+                                       for item in roadmap_proposals(cache, window, set(first))]
+            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
                 print(f"tcw: open proposals unavailable: {exc}", file=sys.stderr)
     if update_personal and entries is not None:
         try:

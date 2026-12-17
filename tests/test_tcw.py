@@ -155,29 +155,98 @@ class TCWTests(unittest.TestCase):
         self.assertEqual([item["id"] for item in recent], ["TauCetiRoadmap/NewPR"])
         self.assertEqual((recent[0]["done"], recent[0]["partial"], recent[0]["layers"]), (1, 1, 2))
 
-    def test_open_proposals_are_selected_by_title(self):
-        def pr(number, title):
-            return {"number": number, "title": title, "created_at": f"2026-12-{number:02d}T10:00:00Z",
-                    "html_url": f"https://github.com/x/{number}"}
-        items = [pr(10, "Add roadmap for hyperbolic groups"), pr(11, "progress: Topic report for 2026-12-11"),
-                 pr(12, "Remove four roadmaps on lattice models"), pr(13, "MarkovProcesses: new roadmap"),
-                 pr(14, "SelfAffineCarpets: roadmap for carpets"), pr(15, "CI: cache compiled roadmaps")]
-        found = tcw.roadmap_proposals(items, exclude={13})
-        self.assertEqual([item["number"] for item in found], [14, 10])
-        self.assertEqual(found[0]["date"], "2026-12-14")
+    def test_open_pull_requests_reads_every_page(self):
+        pages = {1: [{"number": n} for n in range(100)], 2: [{"number": 200}]}
+        def fake(url):
+            return pages[int(url.rsplit("page=", 1)[1])]
+        with patch.object(tcw, "get_json", side_effect=fake):
+            self.assertEqual(len(tcw.open_pull_requests()), 101)
+
+    def test_queue_ranks_pull_requests_waiting_for_the_same_thing(self):
+        def pr(number, day, *labels, draft=False):
+            return {"number": number, "created_at": f"2026-12-{day:02d}T10:00:00Z", "draft": draft,
+                    "labels": [{"name": name} for name in labels]}
+        pulls = [pr(3, 3, "awaiting-review"), pr(1, 1, "awaiting-review"), pr(2, 2, "awaiting-author"),
+                 pr(4, 4, "awaiting-review", "administrative-hold"), pr(5, 5, draft=True), pr(6, 6)]
+        queue = tcw.queue_positions(pulls)
+        self.assertEqual(queue[3], {"waiting": "review", "position": 2, "total": 2})
+        self.assertEqual(queue[2]["waiting"], "author")
+        self.assertEqual(queue[4]["waiting"], "hold")
+        self.assertEqual((queue[5]["waiting"], queue[6]["waiting"]), ("draft", "unlabelled"))
+
+    def test_ai_verdicts_keep_the_latest_per_roadmap(self):
+        def comment(verdict, roadmap, head, user="tauceti-roadmap-app[bot]"):
+            return {"user": {"login": user},
+                    "body": f"Verdict: {verdict} (roadmap `{roadmap}`)\n\nReviewed head: {head}\n"}
+        comments = [comment("CHANGES NEEDED", "A", "aaa1111"), comment("APPROVE", "A", "bbb2222"),
+                    comment("CHANGES NEEDED", "B", "aaa1111"), comment("APPROVE", "C", "bbb2222", user="someone")]
+        with patch.object(tcw, "get_json", return_value=comments):
+            verdicts = tcw.ai_verdicts(7, "bbb2222" + "0" * 33)
+        self.assertEqual(verdicts, [{"roadmap": "A", "verdict": "approve", "current": True},
+                                    {"roadmap": "B", "verdict": "changes needed", "current": False}])
+        from dashboard import ai_text, queue_text
+        self.assertEqual(ai_text(verdicts), "AI review: A accepted; B need changes. The latest commit is not reviewed yet.")
+        self.assertEqual(queue_text({"waiting": "review", "position": 2, "total": 11}),
+                         "waits for a review: 2nd of 11 waiting for review, oldest first")
+
+    def test_proposals_are_pull_requests_adding_a_roadmap(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as work:
+            origin = Path(work) / "origin"
+            env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.org",
+                       GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.org")
+            def run(*args):
+                return subprocess.run(["git", "-C", str(origin), *args], check=True, capture_output=True,
+                                      text=True, env=env).stdout.strip()
+            def write(path, text):
+                (origin / path).parent.mkdir(parents=True, exist_ok=True)
+                (origin / path).write_text(text)
+            origin.mkdir()
+            run("init", "-q", "-b", "main")
+            run("config", "uploadpack.allowFilter", "true")
+            run("config", "uploadpack.allowAnySHA1InWant", "true")
+            write("TauCetiRoadmap/Old/README.md", "# Old\n")
+            run("add", "."); run("commit", "-q", "-m", "old")
+            run("checkout", "-q", "-b", "new")
+            write("TauCetiRoadmap/New/README.md", "# New\n")
+            write("TauCetiRoadmap/New/metadata.toml", 'topic = "math.PR"\n')
+            run("add", "."); run("commit", "-q", "-m", "new")
+            run("update-ref", "refs/pull/1/head", "HEAD")
+            run("checkout", "-q", "main"); run("checkout", "-q", "-b", "edit")
+            write("TauCetiRoadmap/Old/README.md", "# Old, edited\n")
+            run("add", "."); run("commit", "-q", "-m", "edit")
+            run("update-ref", "refs/pull/2/head", "HEAD")
+            run("checkout", "-q", "main")
+            pulls = [{"number": n, "title": f"PR {n} ", "created_at": "2026-12-16T10:00:00Z",
+                      "html_url": f"https://github.com/x/{n}"} for n in (1, 2, 3)]
+            cache = Path(work) / "cache" / "TauCetiRoadmap.git"
+            with patch.object(tcw, "ROADMAP_REPO", f"file://{origin}"):
+                first = tcw.roadmap_first_dates(cache)
+                found = tcw.roadmap_proposals(cache, pulls, set(first))
+            self.assertEqual(found, [{"number": 1, "title": "PR 1", "date": "2026-12-16",
+                                      "url": "https://github.com/x/1", "slugs": ["New"], "topics": ["math.PR"]}])
 
     def test_recent_section_groups_by_category(self):
         from dashboard import recent_section
         item = {"id": "TauCetiRoadmap/New", "title": "new <topic>", "arxiv": "math.PR", "date": "2026-12-15",
                 "layers": 2, "done": 1, "partial": 0, "unassessed": 0}
         html = recent_section({"categories": ["math.MG", "math.PR"], "merged": [item], "proposals": None})
-        self.assertIn("1 new", html)
+        self.assertIn("1 merged<", html)
         self.assertIn("New &lt;topic&gt;", html)
         self.assertIn("structure.html?area=math.MG", html)
         self.assertIn("unavailable now", html)
-        html = recent_section({"categories": ["math.PR"], "merged": [], "proposals": [
-            {"number": 7, "title": "Add roadmap", "date": "2026-12-16", "url": "https://github.com/x/7"}]})
-        self.assertIn("1 open proposal<", html)
+        proposal = {"number": 7, "title": "Add roadmap", "date": "2026-12-16", "url": "https://github.com/x/7",
+                    "slugs": ["X"], "topics": ["math.PR"]}
+        other = dict(proposal, number=8, topics=["math.NT"])
+        html = recent_section({"categories": ["math.PR"], "merged": [item], "proposals": [proposal, other]})
+        self.assertIn("1 merged · 1 proposed", html)
+        self.assertIn("#7", html)
+        self.assertNotIn("#8", html)
+        self.assertIn("2 roadmaps proposed in all areas", html)
+        proposal["queue"] = {"waiting": "review", "position": 3, "total": 9}
+        html = recent_section({"categories": ["math.PR"], "merged": [], "proposals": [proposal]})
+        self.assertIn("review 3/9", html)
+        self.assertIn("1 roadmap proposed in all areas", html)
 
     def test_first_dates_come_from_readme_additions(self):
         import subprocess

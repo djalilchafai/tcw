@@ -140,7 +140,9 @@ a.pill:hover { border-color: var(--accent); color: var(--accent); }
 .formalization span, .formalization.muted, .rm-change { color: var(--muted); font-size: .78rem; }
 .rm-prs { display: flex; flex-wrap: wrap; gap: .25rem; }
 .rm-change { text-align: right; }
-.rm-extras, .rm-details { grid-column: 1 / -1; color: var(--muted); }
+.rm-extras, .rm-details, .rm-waiting { grid-column: 1 / -1; color: var(--muted); }
+.rm-waiting p { margin: .1rem 0; font-size: .8rem; max-width: 110ch; }
+.rm-waiting a { color: var(--cyan); }
 .rm-details summary { cursor: pointer; font-size: .76rem; color: var(--muted); width: max-content; }
 .rm-details summary:hover { color: var(--text); }
 .rm-details[open] { padding: .2rem 0 .35rem; }
@@ -163,6 +165,7 @@ a.pill:hover { border-color: var(--accent); color: var(--accent); }
 .recent-group summary .category { margin-right: .35rem; }
 .recent-group .recent-list { margin: .3rem 0 .1rem 1rem; }
 .recent-group .recent-list li:first-child { border-top: 0; }
+.recent-group h3 { margin: .45rem 0 0 1rem; font-size: .74rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .recent-section p { margin: .3rem 0 0; font-size: .76rem; }
 .rm-extras p { margin: .1rem 0; }
 .rm-extras p strong { color: var(--text); }

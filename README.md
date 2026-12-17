@@ -4,9 +4,12 @@ TCW builds a static dashboard for [Tau Ceti](https://github.com/TauCetiProject/T
 a Lean 4 mathematics library downstream of Mathlib. It puts the roadmaps you
 follow first, with their formalization percentage, main arXiv category, PRs,
 latest layer change and, on demand, Tau Ceti's status summary, layers, next steps
-and library activity. It then sums up the last 14 days: the roadmaps merged in each
-of your categories, and the open proposals in all areas (selected by title, since
-a roadmap gets its category only when merged). Last come the library's counts,
+and library activity. Each open pull request of yours shows what it waits for
+(review, author, human approval, dependencies, scope check, maintainer hold),
+its rank among the open pull requests waiting for the same thing, oldest first,
+and the latest AI review verdict for each roadmap it changes. A section then sums
+up the last 14 days in each of your categories: the roadmaps merged, and the
+roadmaps proposed in open pull requests, with what each waits for and its rank. Last come the library's counts,
 growth and roadmap coverage.
 
 ![TCW dashboard built offline from the fictional example settings](docs/screenshot.png)
@@ -14,7 +17,12 @@ growth and roadmap coverage.
 TCW requires Python 3.11 or later on a Unix-like system and uses only the
 standard library. The list of new roadmaps also needs `git`: TCW dates each
 roadmap by the commit adding its README, in a blobless clone of TauCetiRoadmap
-kept in `~/.cache/tcw` (about 10 MB, updated on each run). It is independent of the Tau Ceti project and released under
+kept in `~/.cache/tcw` (about 20 MB, updated on each run). The same clone
+fetches the heads of the open pull requests of the last 14 days: a proposal is
+one adding the README of a roadmap not yet on `main`, and its category is the
+`topic` of its `metadata.toml`. What a pull request waits for comes from its
+labels, as described in TauCetiRoadmap's CONTRIBUTING.md; the queue has no
+official order, so the rank only says how many have waited longer. It is independent of the Tau Ceti project and released under
 the [MIT licence](LICENSE).
 
 ## Local settings
