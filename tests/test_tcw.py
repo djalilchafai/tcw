@@ -264,6 +264,23 @@ class TCWTests(unittest.TestCase):
         html = recent_section({"categories": ["math.PR"], "merged": [], "proposals": [proposal]})
         self.assertIn("review · 2 older", html)
         self.assertIn("1 roadmap waiting in all areas", html)
+        from datetime import date, timedelta
+        fresh = dict(proposal, date=(date.today() - timedelta(days=2)).isoformat())
+        old = dict(proposal, number=9, date=(date.today() - timedelta(days=60)).isoformat())
+        html = recent_section({"categories": ["math.PR"], "merged": [], "proposals": [fresh, old]})
+        self.assertIn("1 opened more than 30 days ago", html)
+        self.assertIn("2 waiting", html)
+
+    def test_waiting_line_is_short_with_details_in_tooltip(self):
+        from dashboard import waiting_panel
+        entry = {"submissions": [{"number": 6, "state": "open", "title": "T",
+                                  "queue": {"waiting": "review", "older": 4, "total": 9},
+                                  "ai": [{"roadmap": "A", "verdict": "approve", "current": True},
+                                         {"roadmap": "B", "verdict": "changes needed", "current": True}]}]}
+        html = waiting_panel(entry)
+        self.assertIn("waits for its author: the AI review asks for changes to B · AI: 1 of 2 roadmaps accepted"
+                      " · 4 older waiting for review</p>", html)
+        self.assertIn('title="AI review: A accepted; B need changes. By its label', html)
 
     def test_roadmap_news_survives_each_failure(self):
         from datetime import date

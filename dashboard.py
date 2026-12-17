@@ -2,7 +2,7 @@
 
 import base64
 from collections import Counter
-from datetime import date
+from datetime import date, timedelta
 from html import escape
 import re
 from pathlib import Path
@@ -23,6 +23,7 @@ GH = "https://github.com/TauCetiProject"
 REPO = "https://github.com/djalilchafai/tcw"
 RECENT_DAYS = 14
 RECENT_PREVIEW = 3
+STALE_DAYS = 30
 PROPOSALS = "https://github.com/TauCetiProject/TauCetiRoadmap/pulls"
 STATUS = {
     "planned": ("Planned", "neutral"),
@@ -186,7 +187,15 @@ def actual_wait(queue, verdicts):
     return "a human review, the AI review having accepted every roadmap it changes"
 
 
+def ai_short(verdicts):
+    if not verdicts:
+        return "no AI verdict"
+    accepted = sum(item["verdict"] == "approve" for item in verdicts)
+    return f"AI: {accepted} of {len(verdicts)} roadmap{'' if len(verdicts) == 1 else 's'} accepted"
+
+
 def waiting_panel(entry):
+    """One short line per open pull request; the details are in its tooltip."""
     lines = []
     for submission in entry["submissions"]:
         queue = submission.get("queue")
@@ -194,9 +203,11 @@ def waiting_panel(entry):
             continue
         number = submission["number"]
         verdicts = submission.get("ai", [])
+        short = WAITING.get(queue["waiting"], (queue["waiting"],) * 2)[1]
         text = queue_text(queue)
-        lines.append(f'<p><a href="{ROADMAP_PULLS}/{number}">#{number}</a> waits for {actual_wait(queue, verdicts)}. '
-                     f'{ai_text(verdicts)} {text[:1].upper()}{text[1:]}.</p>')
+        tip = escape(re.sub("<[^>]+>", "", f'{ai_text(verdicts)} {text[:1].upper()}{text[1:]}.'), quote=True)
+        lines.append(f'<p title="{tip}"><a href="{ROADMAP_PULLS}/{number}">#{number}</a> waits for '
+                     f'{actual_wait(queue, verdicts)} · {ai_short(verdicts)} · {queue["older"]} older waiting for {escape(short)}</p>')
     return f'<div class="rm-waiting">{"".join(lines)}</div>' if lines else ""
 
 
@@ -219,6 +230,7 @@ def recent_section(recent):
     if not recent or not recent["categories"]:
         return ""
     proposals = recent.get("proposals")
+    stale_since = (date.today() - timedelta(days=STALE_DAYS)).isoformat()
     groups = []
     for code in recent["categories"]:
         merged = [item for item in recent["merged"] if item["arxiv"] == code]
@@ -233,7 +245,12 @@ def recent_section(recent):
         more = "…" if len(merged) + len(proposed) > RECENT_PREVIEW else ""
         lists = ""
         if proposed:
-            lists += f'<h3>Waiting, open pull requests</h3><ul class="recent-list">{"".join(map(proposal_row, proposed))}</ul>'
+            fresh = [item for item in proposed if item["date"] >= stale_since]
+            stale = proposed[len(fresh):]
+            lists += f'<h3>Waiting, open pull requests</h3><ul class="recent-list">{"".join(map(proposal_row, fresh))}</ul>'
+            if stale:
+                lists += (f'<details class="recent-stale"><summary>{len(stale)} opened more than {STALE_DAYS} days ago</summary>'
+                          f'<ul class="recent-list">{"".join(map(proposal_row, stale))}</ul></details>')
         if merged:
             lists += f'<h3>Merged in the last {RECENT_DAYS} days</h3><ul class="recent-list">{"".join(map(recent_row, merged))}</ul>'
         groups.append(f'<details class="recent-group"><summary>{board} <strong>{" · ".join(counts)}</strong> '
@@ -247,9 +264,8 @@ def recent_section(recent):
 <div class="panel-top"><h2>New and waiting roadmaps in my categories</h2>
 <div class="personal-totals"><span class="evidence">Merged in the last {RECENT_DAYS} days, or waiting in an open pull request</span></div></div>
 {"".join(groups)}
-<p class="muted">Merged roadmaps are dated by the commit adding their README; waiting ones by their pull request,
-whose roadmap category comes from its metadata. For each waiting one: what its status label says it waits
-for, and how many pull requests waiting for the same thing are older (there is no official order). {note}</p>
+<p class="muted">Merged: dated by the commit adding the README. Waiting: open pull requests, category from their
+metadata, with what their label says they wait for and how many older ones wait for the same. {note}</p>
 </section>"""
 
 

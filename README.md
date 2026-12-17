@@ -16,7 +16,7 @@ the roadmaps waiting in open pull requests, whatever their age.
 TCW requires Python 3.11 or later on a Unix-like system and uses only the
 standard library. The list of new roadmaps also needs `git`: TCW dates each
 roadmap by the commit adding its README, in a blobless clone of TauCetiRoadmap
-kept in `~/.cache/tcw` (about 20 MB, updated on each run). The same clone
+kept in `~/.cache/tcw` (about 15 MB, updated on each run). The same clone
 fetches the heads of all open pull requests: a proposal is one adding the README
 of a roadmap not yet on `main`, and its category is the `topic` of its
 `metadata.toml`. What a pull request waits for comes from its labels, as
