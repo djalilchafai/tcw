@@ -11,7 +11,7 @@ growth and roadmap coverage.
 
 ![TCW dashboard built offline from the fictional example settings](docs/screenshot.png)
 
-TCW requires Python 3.9 or later on a Unix-like system and uses only the
+TCW requires Python 3.11 or later on a Unix-like system and uses only the
 standard library. The list of new roadmaps also needs `git`: TCW dates each
 roadmap by the commit adding its README, in a blobless clone of TauCetiRoadmap
 kept in `~/.cache/tcw` (about 10 MB, updated on each run). It is independent of the Tau Ceti project and released under
