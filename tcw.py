@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a public Tau Ceti dashboard or a private roadmap watchlist."""
+"""Build the public and the private Tau Ceti Watch pages from private settings."""
 
 import argparse
 from collections import Counter
@@ -8,24 +8,24 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
-from urllib.error import URLError
 from urllib.request import Request, urlopen
 
-from dashboard import render
+from dashboard import PROJECT, RECENT_DAYS, render
 
 ROOT = Path(__file__).resolve().parent
-PROJECT = "https://taucetiproject.org"
 LIBRARY_FEED = f"{PROJECT}/data/library-counts.json"
 ROADMAP_FEED = f"{PROJECT}/static/roadmap-completion.json"
 PROGRESS_FEED = f"{PROJECT}/static/progress.json"
 PROGRESS_SCHEMA = 3
 ROADMAP_REPO = "https://github.com/TauCetiProject/TauCetiRoadmap.git"
-RECENT_DAYS = 14
+# What a failed feed, GitHub call, git command or unexpected answer raises.
+ERRORS = (OSError, ValueError, LookupError, TypeError, AttributeError, subprocess.SubprocessError)
 LAYER_STATES = ("done", "partial", "untouched", "unassessed")
 STATUSES = ("planned", "in_progress", "in_review", "blocked", "done", "closed")
 PR_STATES = ("draft", "open", "merged", "closed")
@@ -45,10 +45,6 @@ WAITING_LABELS = (
     ("awaiting-review", "review"),
 )
 UPSTREAM_PATH = re.compile(r"(?:TauCetiRoadmap|Completed)/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*")
-ROADMAP_FIELDS = (
-    "roadmaps", "completed_roadmaps", "layers", "completed_layers",
-    "unassessed_layers", "stale_assessments",
-)
 
 
 def xdg_dir(variable, fallback):
@@ -66,29 +62,15 @@ def get_json(url):
 
 
 def public_data(library, completion):
-    """Use each feed's own last complete day, even when their dates differ."""
+    """The last complete day and the commits of each feed, shown in the page's tooltips."""
     if completion["schema_version"] != 1:
         raise ValueError("unsupported Tau Ceti roadmap feed version")
-    library_date = library["last_full_day"]
-    index = library["dates"].index(library_date)
-    fields = ("theorems", "definitions", "instances")
-    for field in fields:
-        if len(library[field]) != len(library["dates"]):
-            raise ValueError(f"library source has misaligned {field} counts")
-    roadmap_date = completion["last_full_day"]
-    latest = next((row for row in completion["history"] if row["date"] == roadmap_date), None)
-    if latest is None:
-        raise ValueError("roadmap feed has no aggregate for its last full day")
-    history = list(zip(library["dates"][:index + 1], library["theorems"][:index + 1]))
     return {
-        "library_date": library_date,
+        "library_date": library["last_full_day"],
         "library_commit": library["commit"],
-        **{field: library[field][index] for field in fields},
-        "theorem_history": history[-14:],
-        "roadmap_date": roadmap_date,
+        "roadmap_date": completion["last_full_day"],
         "roadmap_commit": completion["roadmap_commit"],
         "assessment_library_commit": completion["library_commit"],
-        **{field: latest[field] for field in ROADMAP_FIELDS},
     }
 
 
@@ -179,21 +161,42 @@ def load_areas(settings):
     return result
 
 
-def refresh_submissions(entries):
-    def read_pr(number):
-        data = get_json(f"{PR_API}/{number}")
-        if data["number"] != number or data["state"] not in ("open", "closed"):
-            raise ValueError(f"GitHub returned an unexpected response for PR #{number}")
-        state = "merged" if data["merged"] else data["state"]
-        if state == "open" and data["draft"]:
-            state = "draft"
-        return {"number": number, "state": state, "title": data["title"]}
+def states_file():
+    return cache_dir() / "pr-states.json"
 
+
+def last_known_states(entries):
+    """Replace the PR states typed in the settings by the last ones read from GitHub, where there are any."""
+    try:
+        saved = parse_submissions({"submissions": json.loads(states_file().read_text(encoding="utf-8"))})
+    except (OSError, ValueError):
+        saved = []
+    known = {item["number"]: item for item in saved}
+    for entry in entries:
+        entry["submissions"] = [known.get(item["number"], item) for item in entry["submissions"]]
+
+
+def pr_summary(number, data):
+    if data["number"] != number or data["state"] not in ("open", "closed"):
+        raise ValueError(f"GitHub returned an unexpected response for PR #{number}")
+    state = "merged" if data["merged_at"] else "draft" if data["state"] == "open" and data["draft"] else data["state"]
+    return {"number": number, "state": state, "title": data["title"]}
+
+
+def refresh_submissions(entries, pulls):
+    """Read my PR states from GitHub and save them as the last known ones.
+
+    The list of open pull requests has the open ones; only the others are read one by one."""
+    found = {pr["number"]: pr for pr in pulls}
     numbers = sorted({item["number"] for entry in entries for item in entry["submissions"]})
+    absent = [number for number in numbers if number not in found]
     with ThreadPoolExecutor(max_workers=4) as pool:
-        refreshed = dict(zip(numbers, pool.map(read_pr, numbers)))
+        found.update(zip(absent, pool.map(lambda number: get_json(f"{PR_API}/{number}"), absent)))
+    refreshed = {number: pr_summary(number, found[number]) for number in numbers}
     for entry in entries:
         entry["submissions"] = [refreshed[item["number"]] for item in entry["submissions"]]
+        entry["prs_live"] = True
+    write_page(states_file(), json.dumps(list(refreshed.values()), indent=1) + "\n", 0o600)
 
 
 def last_layer_changes(completion, entries):
@@ -218,6 +221,12 @@ def last_layer_changes(completion, entries):
 
 def roadmap_slug(path):
     return path.removeprefix("TauCetiRoadmap/").removeprefix("Completed/")
+
+
+def read_progress(entries):
+    progress = get_json(PROGRESS_FEED)
+    formalization(progress, entries)
+    return progress
 
 
 def formalization(progress, entries):
@@ -262,8 +271,19 @@ def cache_dir():
 
 def git(*args, stdin=None, check=True):
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-    return subprocess.run(["git", *args], check=check, capture_output=True, text=True, timeout=300,
-                          env=env, input=stdin).stdout
+    result = subprocess.run(["git", *args], capture_output=True, text=True, timeout=300, env=env, input=stdin)
+    if check and result.returncode:
+        raise subprocess.SubprocessError(f"git {' '.join(args)[:200]} failed: {result.stderr.strip()}")
+    return result.stdout
+
+
+def in_clone(action, cache, *args):
+    """Run a function that uses the clone; when git fails, delete the clone so that the next run clones again."""
+    try:
+        return action(cache, *args)
+    except subprocess.SubprocessError:
+        shutil.rmtree(cache, ignore_errors=True)
+        raise
 
 
 def roadmap_first_dates(cache):
@@ -360,8 +380,8 @@ def queue_details(entries, pulls):
         for submission in entry["submissions"]:
             number = submission["number"]
             if number in positions:
-                submission["queue"] = positions[number]
-                submission["ai"] = ai_verdicts(number, heads[number])
+                # Both or none: a failed fetch must not read as "no verdict".
+                submission["ai"], submission["queue"] = ai_verdicts(number, heads[number]), positions[number]
 
 
 def roadmap_proposals(cache, pulls, known):
@@ -419,39 +439,53 @@ def roadmap_proposals(cache, pulls, known):
     return sorted(proposals, key=lambda item: (item["date"], item["number"]), reverse=True)
 
 
-def roadmap_news(entries, areas, progress, today):
-    """My categories' new and waiting roadmaps, and the review queue of my pull requests.
-
-    Each part fails alone: the page is built with what is available."""
+def roadmap_news(entries, areas, progress, first, today):
+    """My categories and their roadmaps merged recently; the open proposals are added afterwards."""
     categories = {entry["category"][0] for entry in entries if entry.get("category")} | {code for code, _ in areas}
     mine = {roadmap_slug(entry["upstream"]) for entry in entries if entry["upstream"]}
-    numbers = {pr["number"] for entry in entries for pr in entry.get("submissions", ())}
-    recent = cache = first = None
-    try:
-        cache = cache_dir() / "TauCetiRoadmap.git"
-        first = roadmap_first_dates(cache)
-        # The category of most of my roadmaps first.
-        weight = Counter(entry["category"][0] for entry in entries if entry.get("category"))
-        recent = {"categories": sorted(categories, key=lambda code: (-weight[code], code)), "proposals": None,
-                  "merged": recent_roadmaps(progress, first, categories, mine, today)}
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
-        print(f"tcw: recent roadmaps unavailable: {exc}", file=sys.stderr)
-    pulls = None
-    try:
-        pulls = open_pull_requests()
-        queue_details(entries, pulls)
-    except (OSError, URLError, ValueError, KeyError, TypeError) as exc:
-        print(f"tcw: review queue unavailable: {exc}", file=sys.stderr)
-    if recent is not None and pulls is not None:
+    # The category of most of my roadmaps first.
+    weight = Counter(entry["category"][0] for entry in entries if entry.get("category"))
+    return {"categories": sorted(categories, key=lambda code: (-weight[code], code)), "proposals": None,
+            "merged": recent_roadmaps(progress, first, categories, mine, today)}
+
+
+def open_proposals(cache, entries, pulls, first):
+    """Every open proposal that is not mine, whatever its age: a roadmap may wait for weeks."""
+    numbers = {pr["number"] for entry in entries for pr in entry["submissions"]}
+    positions = queue_positions(pulls)
+    others = [pr for pr in pulls if pr["number"] not in numbers]
+    return [dict(item, queue=positions[item["number"]]) for item in roadmap_proposals(cache, others, set(first))]
+
+
+def refresh(entries, areas, report, today):
+    """Add the live data to the entries; return the layer changes, my categories' news and the failed parts.
+
+    Each part fails alone: the page is built with what is available."""
+    failed = []
+
+    def attempt(part, action, *args):
         try:
-            # Every open proposal, whatever its age: a roadmap may wait for weeks.
-            positions = queue_positions(pulls)
-            others = [pr for pr in pulls if pr["number"] not in numbers]
-            recent["proposals"] = [dict(item, queue=positions[item["number"]])
-                                   for item in roadmap_proposals(cache, others, set(first))]
-        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
-            print(f"tcw: open proposals unavailable: {exc}", file=sys.stderr)
-    return recent
+            return action(*args)
+        except ERRORS as exc:
+            print(f"tcw: {part} unavailable: {type(exc).__name__}: {exc}", file=sys.stderr)
+            failed.append(part)
+
+    changes = attempt("layer changes", last_layer_changes, report, entries)
+    progress = attempt("formalization data", read_progress, entries)
+    pulls = attempt("open pull requests", open_pull_requests)
+    if pulls is not None:
+        # On a failure the entries keep their last known PR states.
+        attempt("PR states", refresh_submissions, entries, pulls)
+        attempt("review queue", queue_details, entries, pulls)
+    recent = None
+    if progress is not None:
+        cache = cache_dir() / "TauCetiRoadmap.git"
+        first = attempt("roadmap dates", in_clone, roadmap_first_dates, cache)
+        if first is not None:
+            recent = attempt("recent roadmaps", roadmap_news, entries, areas, progress, first, today)
+        if recent is not None and pulls is not None:
+            recent["proposals"] = attempt("open proposals", in_clone, open_proposals, cache, entries, pulls, first)
+    return changes, recent, failed
 
 
 def private_dir(directory):
@@ -479,6 +513,7 @@ def write_page(path, page, mode):
 
 
 def read_public_data(live):
+    """The feeds' dates and commits, and the roadmap completion feed when live."""
     if not live:
         return json.loads((ROOT / "snapshot.json").read_text(encoding="utf-8")), None
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -486,47 +521,6 @@ def read_public_data(live):
         completion = pool.submit(get_json, ROADMAP_FEED)
         report = completion.result()
         return public_data(library.result(), report), report
-
-
-def prepare_entries(entries, report, keep=None):
-    """Refresh linked PRs once and return the latest layer changes when the feeds are live.
-
-    When keep is a dict, the progress feed is stored in keep["progress"] for other sections."""
-    if report is None:
-        return None
-    changes = last_layer_changes(report, entries)
-    try:
-        progress = get_json(PROGRESS_FEED)
-        formalization(progress, entries)
-        if keep is not None:
-            keep["progress"] = progress
-    except (OSError, URLError, ValueError, KeyError, TypeError) as exc:
-        # The per-roadmap feed is internal to the Tau Ceti site: report a change, keep the rest.
-        print(f"tcw: formalization data unavailable: {exc}", file=sys.stderr)
-    try:
-        refresh_submissions(entries)
-    except (OSError, URLError, ValueError, KeyError, TypeError) as exc:
-        # GitHub limits anonymous requests; keep the saved PR states and the rest of the live data.
-        print(f"tcw: PR refresh failed, using saved states: {exc}", file=sys.stderr)
-    else:
-        for entry in entries:
-            entry["prs_live"] = True
-    return changes
-
-
-def build_page(path, sources, entries=None, areas=()):
-    snapshot, report = sources
-    changes = None if entries is None else prepare_entries(entries, report)
-    write_page(path, render(snapshot, entries, changes, report is not None, areas=areas),
-               0o644 if entries is None else 0o600)
-    print(path)
-
-
-def write_dashboard(path, sources, entries, changes, private, areas=(), recent=None):
-    snapshot, report = sources
-    write_page(path, render(snapshot, entries, changes, report is not None, private, areas, recent),
-               0o600 if private else 0o644)
-    print(path)
 
 
 def site_path(settings, private):
@@ -542,84 +536,41 @@ def site_path(settings, private):
     return path / "index.html"
 
 
-def site_job(config, settings, offline, seed):
+def site_job(config, settings, offline):
+    """Write both pages and return 1 if a part of the live data was unavailable, 0 otherwise.
+
+    Any other error is raised before the first page is written: the pages online are kept."""
     private = private_dir(config.parent)
     public = site_path(settings, private)
     personal = private / "personal.html"
     if personal == config:
         raise ValueError("the personal config cannot be the dashboard output file")
-    update_public = not seed or not public.is_file()
-    update_personal = not seed or not personal.is_file()
-    if update_public or update_personal:
-        sources = read_public_data(not (offline or seed))
-    status = 0
-    entries = changes = recent = None
-    areas = []
-    keep = {}
-    if update_public or update_personal:
-        try:
-            areas = load_areas(settings)
-            entries = load_settings(settings)
-            changes = prepare_entries(entries, sources[1], keep)
-        except (OSError, URLError, ValueError, KeyError, TypeError) as exc:
-            # Keep the saved PR states if GitHub or the feeds fail.
-            print(f"tcw roadmaps: {exc}", file=sys.stderr)
-            changes = None
-            status = 1
-    if "progress" in keep and entries is not None:
-        recent = roadmap_news(entries, areas, keep["progress"], date.today())
-    if update_personal and entries is not None:
-        try:
-            write_dashboard(personal, sources, entries, changes, True, areas, recent)
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            print(f"tcw personal: {exc}", file=sys.stderr)
-            status = 1
-    try:
-        if update_public:
-            write_dashboard(public, sources, entries, changes, False, areas, recent)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        print(f"tcw public: {exc}", file=sys.stderr)
-        status = 1
-    return status
+    areas = load_areas(settings)
+    entries = load_settings(settings)
+    snapshot, report = read_public_data(not offline)
+    last_known_states(entries)
+    changes, recent, failed = (None, None, []) if offline else refresh(entries, areas, report, date.today())
+    pages = [(path, render(snapshot, entries, changes, not offline, path == personal, areas, recent))
+             for path in (personal, public)]
+    for path, page in pages:
+        write_page(path, page, 0o600 if path == personal else 0o644)
+        print(path)
+    return 1 if failed else 0
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    modes = parser.add_subparsers(dest="mode")
-    public = modes.add_parser("public", help="build the public dashboard")
-    public.add_argument("--offline", action="store_true", help="use the bundled public snapshot")
-    public.add_argument("--output", type=Path, default=ROOT / "docs" / "index.html")
-    personal = modes.add_parser("personal", help="build the private roadmap dashboard")
-    personal.add_argument("--config", type=Path,
-                          default=xdg_dir("XDG_CONFIG_HOME", ".config") / "tcw" / "settings.json")
-    personal.add_argument("--state-dir", type=Path,
-                          default=xdg_dir("XDG_STATE_HOME", ".local/state") / "tcw")
-    personal.add_argument("--refresh", action="store_true", help="refresh public feeds and linked GitHub PRs")
-    site = modes.add_parser("site", help="refresh the configured local instance")
-    site.add_argument("--config", type=Path, required=True, help="private site settings file")
-    site_mode = site.add_mutually_exclusive_group()
-    site_mode.add_argument("--offline", action="store_true", help="rebuild both pages from local data")
-    site_mode.add_argument("--seed", action="store_true", help="build missing pages offline and publish")
+    modes = parser.add_subparsers(dest="mode", required=True)
+    site = modes.add_parser("site", help="build both pages; exit status 1 if a part could not be refreshed")
+    site.add_argument("--config", type=Path, required=True, help="private settings file")
+    site.add_argument("--offline", action="store_true",
+                      help="use the bundled snapshot and the last known PR states, without network access")
     args = parser.parse_args(argv)
-    if args.mode is None:
-        return main(["public"])
-
     try:
-        if args.mode == "public":
-            build_page(args.output.expanduser().absolute(), read_public_data(not args.offline))
-        else:
-            config = args.config.expanduser().resolve()
-            settings = read_settings(config)
-            if args.mode == "site":
-                return site_job(config, settings, args.offline, args.seed)
-            path = private_dir(args.state_dir.expanduser()) / "personal.html"
-            if path == config:
-                raise ValueError("the personal config cannot be the dashboard output file")
-            entries = load_settings(settings)
-            build_page(path, read_public_data(args.refresh), entries, load_areas(settings))
-    except (OSError, URLError, ValueError, KeyError, TypeError) as exc:
+        config = args.config.expanduser().resolve()
+        return site_job(config, read_settings(config), args.offline)
+    except ERRORS as exc:
         parser.exit(1, f"tcw: {exc}\n")
-    return 0
 
 
 if __name__ == "__main__":

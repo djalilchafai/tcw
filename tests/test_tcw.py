@@ -1,14 +1,23 @@
+import io
+import json
 import os
 from pathlib import Path
 import stat
 import subprocess
-import sys
 import tempfile
 import unittest
-from urllib.error import URLError
 from unittest.mock import patch
 
 import tcw
+
+OPEN_LIST = f"{tcw.PR_API}?state=open&sort=created&direction=asc&per_page=100&page=1"
+HOSTILE = '<script>alert("x")</script>'
+
+
+def open_pull(number, title):
+    return {"number": number, "state": "open", "draft": False, "merged_at": None, "title": title,
+            "created_at": f"2026-12-{number:02d}T10:00:00Z", "labels": [{"name": "awaiting-review"}],
+            "head": {"sha": "a" * 40}, "html_url": f"https://github.com/x/{number}"}
 
 
 def upstream_fixtures():
@@ -39,58 +48,52 @@ def upstream_fixtures():
 
 
 class TCWTests(unittest.TestCase):
+    def setUp(self):
+        # Keep the tests away from the real ~/.cache/tcw.
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.cache = Path(work.name)
+        env = patch.dict(os.environ, XDG_CACHE_HOME=work.name)
+        env.start()
+        self.addCleanup(env.stop)
+
     def test_reads_each_feeds_last_full_day(self):
         library, completion = upstream_fixtures()
-        data = tcw.public_data(library, completion)
-        self.assertEqual(data["theorems"], 6)
-        self.assertEqual(data["theorem_history"][-1], ("2026-12-15", 6))
-        self.assertEqual(data["roadmap_date"], "2026-12-14")
-        self.assertEqual(data["assessment_library_commit"], "def123")
+        self.assertEqual(tcw.public_data(library, completion), {
+            "library_date": "2026-12-15", "library_commit": "abc123", "roadmap_date": "2026-12-14",
+            "roadmap_commit": "fed321", "assessment_library_commit": "def123"})
 
     def test_matches_upstream_paths_across_archival(self):
         _, completion = upstream_fixtures()
         changes = tcw.last_layer_changes(completion, [{"upstream": "TauCetiRoadmap/Topic"}])
         self.assertEqual(changes, {"Topic": ("2026-12-14", 0)})
 
-    def test_refreshes_public_pr_state_without_altering_personal_fields(self):
+    def test_refreshes_pr_states_asking_only_for_those_not_open(self):
         entry = {"title": "Private roadmap", "submissions": [
             {"number": 123, "title": "Old title", "state": "open"},
             {"number": 124, "title": "Follow-up", "state": "open"},
+            {"number": 125, "title": "Draft", "state": "open"},
         ]}
         responses = {
             f"{tcw.PR_API}/123": {"number": 123, "title": "New title", "state": "closed",
-                                 "merged": True, "draft": False},
+                                 "merged_at": "2026-12-01T10:00:00Z", "draft": False},
             f"{tcw.PR_API}/124": {"number": 124, "title": "Follow-up", "state": "closed",
-                                 "merged": False, "draft": False},
+                                 "merged_at": None, "draft": False},
         }
         with patch.object(tcw, "get_json", side_effect=responses.__getitem__) as fetch:
-            tcw.refresh_submissions([entry])
+            tcw.refresh_submissions([entry], [dict(open_pull(125, "Draft"), draft=True)])
         self.assertEqual(entry["title"], "Private roadmap")
-        self.assertEqual([pr["state"] for pr in entry["submissions"]], ["merged", "closed"])
-        self.assertEqual({call.args[0] for call in fetch.call_args_list},
-                         {f"{tcw.PR_API}/123", f"{tcw.PR_API}/124"})
-
-    def test_private_cli_keeps_settings_and_output_out_of_public_page(self):
-        with tempfile.TemporaryDirectory() as work:
-            folder = Path(work)
-            settings = folder / "tcw" / "settings.json"
-            settings.parent.mkdir()
-            settings.write_text(
-                '{"roadmaps":[{"title":"<Private & text>","status":"in_progress"}]}', encoding="utf-8"
-            )
-            settings.chmod(0o600)
-            env = dict(os.environ, XDG_CONFIG_HOME=work, XDG_STATE_HOME=work + "/state")
-            public = folder / "site" / "index.html"
-            command = [sys.executable, str(tcw.ROOT / "tcw.py")]
-            subprocess.run(command + ["public", "--offline", "--output", str(public)],
-                           check=True, env=env, capture_output=True)
-            result = subprocess.run(command + ["personal"], check=True, env=env,
-                                    capture_output=True, text=True)
-            personal = Path(result.stdout.strip())
-            self.assertEqual(stat.S_IMODE(personal.stat().st_mode), 0o600)
-            self.assertEqual(stat.S_IMODE(personal.parent.stat().st_mode), 0o700)
-            self.assertIn("&lt;Private &amp; text&gt;", personal.read_text(encoding="utf-8"))
-            self.assertNotIn("Private", public.read_text(encoding="utf-8"))
+        self.assertEqual([pr["state"] for pr in entry["submissions"]], ["merged", "closed", "draft"])
+        self.assertEqual(entry["submissions"][0]["title"], "New title")
+        self.assertEqual({call.args[0] for call in fetch.call_args_list}, set(responses))
+        # The refreshed states are the last known ones of the next run; an unknown PR keeps its typed state.
+        later = [{"submissions": [{"number": 123, "title": "Old title", "state": "open"},
+                                  {"number": 9, "title": "Never read", "state": "draft"}]}]
+        tcw.last_known_states(later)
+        self.assertEqual([pr["state"] for pr in later[0]["submissions"]], ["merged", "draft"])
+        tcw.states_file().write_text("not json")
+        tcw.last_known_states(later)
+        self.assertEqual(later[0]["submissions"][1]["state"], "draft")
 
     def test_formalization_counts_reported_layers(self):
         from dashboard import formalization_note
@@ -114,33 +117,6 @@ class TCWTests(unittest.TestCase):
         self.assertIn("Not yet assessed · 2 layers", formalization_note(entries[1]))
         self.assertIn("Not on the roadmap board yet", formalization_note(entries[2]))
         self.assertIn("Not on the roadmap board yet", formalization_note(entries[3]))
-
-    def test_github_failure_keeps_progress_and_saved_pr_states(self):
-        _, completion = upstream_fixtures()
-        entries = [{"upstream": "TauCetiRoadmap/Topic", "submissions": [{"number": 1, "title": "T", "state": "open"}]}]
-        progress = {"schema_version": 3,
-                    "rows": [{"id": "TauCetiRoadmap/Topic", "states": ["done"], "arxiv": "math.PR", "topic": "Probability"}]}
-        def fake(url):
-            if url == tcw.PROGRESS_FEED:
-                return progress
-            raise OSError("HTTP Error 403: rate limit exceeded")
-        with patch.object(tcw, "get_json", side_effect=fake), patch("sys.stderr"):
-            changes = tcw.prepare_entries(entries, completion)
-        self.assertEqual(changes, {"Topic": ("2026-12-14", 0)})
-        self.assertEqual(entries[0]["category"], ("math.PR", "Probability"))
-        self.assertEqual(entries[0]["submissions"][0]["state"], "open")
-        self.assertNotIn("prs_live", entries[0])
-
-    def test_unknown_progress_feed_version_keeps_other_live_data(self):
-        _, completion = upstream_fixtures()
-        entries = [{"upstream": "TauCetiRoadmap/Topic", "submissions": []}]
-        def fake(url):
-            return {"schema_version": 99, "rows": []} if url == tcw.PROGRESS_FEED else {}
-        with patch.object(tcw, "get_json", side_effect=fake), patch("sys.stderr") as err:
-            changes = tcw.prepare_entries(entries, completion)
-        self.assertEqual(changes, {"Topic": ("2026-12-14", 0)})
-        self.assertNotIn("formalization", entries[0])
-        self.assertIn("version 99", "".join(str(c.args[0]) for c in err.write.call_args_list))
 
     def test_recent_roadmaps_in_my_categories(self):
         from datetime import date
@@ -282,20 +258,6 @@ class TCWTests(unittest.TestCase):
                       " · 4 older waiting for review</p>", html)
         self.assertIn('title="AI review: A accepted; B need changes. By its label', html)
 
-    def test_roadmap_news_survives_each_failure(self):
-        from datetime import date
-        entries = [{"upstream": "TauCetiRoadmap/Topic", "category": ("math.PR", "Probability"),
-                    "submissions": [{"number": 5, "title": "T", "state": "open"}]}]
-        progress = {"rows": []}
-        with patch.object(tcw, "roadmap_first_dates", return_value={}), \
-                patch.object(tcw, "open_pull_requests", side_effect=URLError("limit")), patch("sys.stderr"):
-            recent = tcw.roadmap_news(entries, [], progress, date(2026, 12, 17))
-        self.assertEqual((recent["categories"], recent["proposals"]), (["math.PR"], None))
-        self.assertNotIn("queue", entries[0]["submissions"][0])
-        with patch.object(tcw, "roadmap_first_dates", side_effect=OSError("no git")), \
-                patch.object(tcw, "open_pull_requests", return_value=[]), patch("sys.stderr"):
-            self.assertIsNone(tcw.roadmap_news(entries, [], progress, date(2026, 12, 17)))
-
     def test_first_dates_come_from_readme_additions(self):
         import subprocess
         with tempfile.TemporaryDirectory() as work:
@@ -313,6 +275,13 @@ class TCWTests(unittest.TestCase):
             with patch.object(tcw, "ROADMAP_REPO", str(origin)):
                 self.assertEqual(tcw.roadmap_first_dates(cache), {"Topic": "2026-12-10"})
                 self.assertEqual(tcw.roadmap_first_dates(cache), {"Topic": "2026-12-10"})
+                # A broken clone is reported with git's own message, deleted, and cloned again by the next run.
+                (cache / "HEAD").write_text("broken")
+                with self.assertRaises(subprocess.SubprocessError) as failure:
+                    tcw.in_clone(tcw.roadmap_first_dates, cache)
+                self.assertRegex(str(failure.exception), r"^git -C .* fetch .* failed: \S")
+                self.assertFalse(cache.exists())
+                self.assertEqual(tcw.in_clone(tcw.roadmap_first_dates, cache), {"Topic": "2026-12-10"})
 
     def test_area_links_point_to_filtered_board(self):
         areas = tcw.load_areas({"areas": {"math.PR": "Probability"}})
@@ -321,39 +290,170 @@ class TCWTests(unittest.TestCase):
             tcw.load_areas({"areas": {"Probability": "math.PR"}})
         from dashboard import render
         library, completion = upstream_fixtures()
-        page = render(tcw.public_data(library, completion), [], None, False, False, areas)
+        page = render(tcw.public_data(library, completion), [], None, False, False, areas, None)
         self.assertIn('href="https://taucetiproject.org/structure.html?area=math.PR">Probability roadmaps ↗</a>', page)
         self.assertNotIn('?area=math.PR">Probability</a>', page)
 
-    def test_site_public_page_shows_local_roadmaps_first_without_private_fields(self):
-        with tempfile.TemporaryDirectory() as work:
-            private = Path(work) / "tcw-private"
-            private.mkdir(mode=0o700)
-            settings = private / "settings.json"
-            settings.write_text(
-                '{"output_dir":"../htdocs/tcw","roadmaps":[{"title":"My watched roadmap",'
-                '"status":"in_progress","next":"Secret next step","notes":"Secret note",'
-                '"milestones":[{"title":"Secret milestone","done":false}]}]}', encoding="utf-8")
-            settings.chmod(0o600)
-            self.assertEqual(tcw.main(["site", "--config", str(settings), "--offline"]), 0)
-            page = (Path(work) / "htdocs" / "tcw" / "index.html").read_text(encoding="utf-8")
-            self.assertIn("My watched roadmap", page)
-            self.assertIn('id="personal"', page)
-            self.assertNotIn('id="library"', page)
-            for secret in ("Secret next step", "Secret note", "Secret milestone", "Private view"):
-                self.assertNotIn(secret, page)
-            personal = (private / "personal.html").read_text(encoding="utf-8")
-            self.assertIn("Secret note", personal)
 
-    def test_failed_live_refresh_leaves_last_public_dashboard(self):
-        with tempfile.TemporaryDirectory() as work:
-            existing = Path(work) / "index.html"
-            existing.write_text("last good build", encoding="utf-8")
-            with patch.object(tcw, "get_json", side_effect=OSError("feed unavailable")):
-                with self.assertRaises(SystemExit) as exc:
-                    tcw.main(["public", "--output", str(existing)])
-            self.assertEqual(exc.exception.code, 1)
-            self.assertEqual(existing.read_text(encoding="utf-8"), "last good build")
+class SiteTests(unittest.TestCase):
+    """Whole runs of `tcw.py site` in a temporary site, with canned answers instead of the network and git."""
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        env = patch.dict(os.environ, XDG_CACHE_HOME=work.name + "/cache")
+        env.start()
+        self.addCleanup(env.stop)
+        self.private = Path(work.name) / "tcw-private"
+        self.private.mkdir(mode=0o700)
+        self.public = Path(work.name) / "htdocs" / "tcw" / "index.html"
+        self.personal = self.private / "personal.html"
+        self.roadmaps = [{"title": "Mine", "upstream": "TauCetiRoadmap/Topic", "submissions": [
+            {"number": 4, "title": "Typed four", "state": "open"},
+            {"number": 5, "title": "Typed five", "state": "draft"}]}]
+        library, completion = upstream_fixtures()
+        self.answers = {
+            tcw.LIBRARY_FEED: library,
+            tcw.ROADMAP_FEED: completion,
+            tcw.PROGRESS_FEED: {"schema_version": 3, "rows": [
+                {"id": "TauCetiRoadmap/Topic", "states": ["done"], "arxiv": "math.PR", "topic": "Probability"}]},
+            OPEN_LIST: [open_pull(5, "Live five"), open_pull(6, "Another roadmap")],
+            f"{tcw.PR_API}/4": {"number": 4, "state": "closed", "draft": False, "title": "Live four",
+                                "merged_at": "2026-12-01T10:00:00Z"},
+            f"{tcw.ISSUES_API}/5/comments?per_page=100&page=1": [],
+        }
+        self.first_dates = {"return_value": {"Topic": "2026-12-01"}}
+        self.proposals = {"return_value": [{"number": 6, "title": "Another roadmap", "date": "2026-12-06",
+                                            "url": "https://github.com/x/6", "slugs": ["X"], "topics": ["math.PR"]}]}
+
+    def site(self, *options):
+        """Run the command; return its exit status and what it wrote on stderr."""
+        settings = self.private / "settings.json"
+        settings.write_text(json.dumps({"output_dir": "../htdocs/tcw", "roadmaps": self.roadmaps}), encoding="utf-8")
+        settings.chmod(0o600)
+
+        def answer(url):
+            if isinstance(self.answers[url], Exception):
+                raise self.answers[url]
+            return self.answers[url]
+
+        with patch.object(tcw, "get_json", side_effect=answer), \
+                patch.object(tcw, "roadmap_first_dates", **self.first_dates), \
+                patch.object(tcw, "roadmap_proposals", **self.proposals), \
+                patch("sys.stdout", new=io.StringIO()), patch("sys.stderr", new=io.StringIO()) as errors:
+            try:
+                return tcw.main(["site", "--config", str(settings), *options]), errors.getvalue()
+            except SystemExit as stop:
+                return stop.code, errors.getvalue()
+
+    def page(self):
+        return self.public.read_text(encoding="utf-8")
+
+    def test_offline_public_page_has_my_roadmaps_without_private_fields(self):
+        self.roadmaps = [{"title": "<My & roadmap>", "status": "in_progress", "next": "Secret next step",
+                          "notes": "Secret note", "milestones": [{"title": "Secret milestone", "done": False}]}]
+        self.assertEqual(self.site("--offline"), (0, ""))
+        self.assertIn("&lt;My &amp; roadmap&gt;", self.page())
+        self.assertIn('id="personal"', self.page())
+        for secret in ("Secret next step", "Secret note", "Secret milestone", "Private view"):
+            self.assertNotIn(secret, self.page())
+        self.assertIn("Secret note", self.personal.read_text(encoding="utf-8"))
+        self.assertEqual(stat.S_IMODE(self.personal.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(self.public.stat().st_mode), 0o644)
+
+    def test_complete_live_run_returns_0(self):
+        self.assertEqual(self.site(), (0, ""))
+        page = self.page()
+        self.assertIn("PR states from GitHub", page)
+        self.assertIn("#4 Live four · Merged", page)
+        self.assertIn("#5</a> waits for a review · no AI verdict", page)
+        self.assertIn("Another roadmap", page)
+        self.assertIn("<strong>100%</strong>", page)
+
+    def test_each_unavailable_part_returns_1_and_still_writes_the_pages(self):
+        cases = {
+            "formalization data": lambda: self.answers.update({tcw.PROGRESS_FEED: {"schema_version": 99, "rows": []}}),
+            "layer changes": lambda: self.answers[tcw.ROADMAP_FEED].pop("completion_events"),
+            "open pull requests": lambda: self.answers.update({OPEN_LIST: OSError("HTTP Error 403: rate limit")}),
+            "PR states": lambda: self.answers.update({f"{tcw.PR_API}/4": OSError("HTTP Error 403: rate limit")}),
+            "review queue": lambda: self.answers.update(
+                {f"{tcw.ISSUES_API}/5/comments?per_page=100&page=1": OSError("HTTP Error 403: rate limit")}),
+            "roadmap dates": lambda: self.first_dates.update(side_effect=subprocess.SubprocessError("git failed")),
+            "open proposals": lambda: self.proposals.update(side_effect=subprocess.SubprocessError("git failed")),
+        }
+        for part, damage in cases.items():
+            with self.subTest(part):
+                self.setUp()
+                damage()
+                status, errors = self.site()
+                self.assertEqual(status, 1)
+                self.assertIn(f"tcw: {part} unavailable: ", errors)
+                self.assertEqual(errors.count("unavailable"), 1)
+                self.assertIn("Mine", self.page())
+                self.assertTrue(self.personal.is_file())
+
+    def test_failed_verdict_fetch_is_not_shown_as_no_verdict(self):
+        self.answers[f"{tcw.ISSUES_API}/5/comments?per_page=100&page=1"] = OSError("HTTP Error 403: rate limit")
+        self.assertEqual(self.site()[0], 1)
+        self.assertNotIn("no AI verdict", self.page())
+        self.assertNotIn("#5</a> waits for", self.page())
+
+    def test_github_failure_shows_the_last_known_pr_states(self):
+        self.assertEqual(self.site()[0], 0)
+        self.answers[OPEN_LIST] = OSError("HTTP Error 403: rate limit")
+        self.assertEqual(self.site()[0], 1)
+        self.assertIn("#4 Live four · Merged", self.page())
+        self.assertIn("Last known PR states, not refreshed", self.page())
+        self.assertNotIn("Typed four", self.page())
+        self.assertIn("#4 Live four · Merged", self.personal.read_text(encoding="utf-8"))
+        # Offline too, and the settings file is never rewritten.
+        self.assertEqual(self.site("--offline")[0], 0)
+        self.assertIn("#4 Live four · Merged", self.page())
+        self.assertIn("Typed four", (self.private / "settings.json").read_text(encoding="utf-8"))
+
+    def test_github_failure_without_known_states_shows_the_settings(self):
+        self.answers[f"{tcw.PR_API}/4"] = OSError("HTTP Error 403: rate limit")
+        self.assertEqual(self.site()[0], 1)
+        self.assertIn("#4 Typed four · Open", self.page())
+        self.assertIn("Last known PR states, not refreshed", self.page())
+
+    def test_invalid_settings_or_feeds_leave_the_pages_untouched(self):
+        def damaged_settings():
+            self.roadmaps[0]["submissions"][0]["state"] = "unknown"
+        def damaged_feed():
+            self.answers[tcw.ROADMAP_FEED] = OSError("feed unavailable")
+        for damage in (damaged_settings, damaged_feed):
+            with self.subTest(damage.__name__):
+                self.setUp()
+                self.public.parent.mkdir(parents=True)
+                for path in (self.public, self.personal):
+                    path.write_text("last good build", encoding="utf-8")
+                damage()
+                status, errors = self.site()
+                self.assertEqual(status, 1)
+                self.assertTrue(errors.startswith("tcw: "))
+                for path in (self.public, self.personal):
+                    self.assertEqual(path.read_text(encoding="utf-8"), "last good build")
+
+    def test_hostile_upstream_text_is_escaped_once(self):
+        self.answers[OPEN_LIST] = [open_pull(5, HOSTILE), open_pull(6, HOSTILE)]
+        self.answers[f"{tcw.PR_API}/4"]["title"] = HOSTILE
+        self.answers[f"{tcw.ISSUES_API}/5/comments?per_page=100&page=1"] = [{
+            "user": {"login": tcw.REVIEW_BOT},
+            "body": 'Verdict: CHANGES NEEDED (roadmap `<i>A&B"`)\n\nReviewed head: aaaaaaa\n'}]
+        self.answers[tcw.PROGRESS_FEED]["rows"][0]["activity"] = {"total": 3, "open": "<b>2</b>", "last": "2026-12-01"}
+        self.answers[tcw.LIBRARY_FEED]["commit"] = '"><u>'
+        self.proposals["return_value"][0]["title"] = HOSTILE
+        self.assertEqual(self.site(), (0, ""))
+        for path in (self.public, self.personal):
+            page = path.read_text(encoding="utf-8")
+            for raw in ("<script", "<i>", "<b>", "<u>", "&amp;lt;", "&amp;amp;", "&amp;quot;"):
+                self.assertNotIn(raw, page)
+            self.assertIn("#4 &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; · Merged", page)
+            self.assertIn("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;</a>", page)
+            self.assertIn('title="AI review: &lt;i&gt;A&amp;B&quot; need changes.', page)
+            self.assertIn("asks for changes to &lt;i&gt;A&amp;B&quot;", page)
+            self.assertIn("(&lt;b&gt;2&lt;/b&gt; open)", page)
 
 
 if __name__ == "__main__":

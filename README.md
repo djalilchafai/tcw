@@ -63,8 +63,27 @@ The public page shows titles, statuses, due dates, PRs and upstream data. The
 formalization percentage is the share of the roadmap's layers that Tau Ceti
 reports done, following its [reporting methodology](https://taucetiproject.org/structure.html#how-to-read-this-board).
 Assessments can lag the code. Your categories are those of your roadmaps and
-of `areas`. If GitHub refuses a request, for example over its
-anonymous rate limit, TCW keeps the PR states saved in the settings and says so.
+of `areas`.
+
+## When a source fails
+
+TCW reads two Tau Ceti feeds, a third one for the layers of each roadmap, GitHub
+without authentication and the clone. Each part can fail alone, for example when
+GitHub refuses a request over its anonymous rate limit: TCW then writes both
+pages with what it has, names the missing part on the standard error output and
+exits with status 1. A run where everything was read exits with status 0.
+
+After each successful reading of the PR states, TCW saves them in
+`~/.cache/tcw/pr-states.json`. When GitHub fails, and with `--offline`, the
+pages show these last known states, or the state typed in the settings for a
+PR never read, and say "Last known PR states, not refreshed". TCW never writes
+to the settings file.
+
+When a `git` command fails in the clone, TCW logs git's message and deletes the
+clone: the next run clones again.
+
+If the settings are invalid, or if one of the two main feeds cannot be read,
+TCW writes nothing, keeps the existing pages and exits with status 1.
 
 ## Installation
 
@@ -75,8 +94,10 @@ install -m 0600 /absolute/path/to/tcw/settings.example.json /absolute/path/to/si
 /absolute/path/to/tcw/tcw-cron.sh /absolute/path/to/site/tcw-private --offline
 ```
 
-`--offline` builds both pages from the bundled snapshot without network access.
-Without it, TCW reads the public Tau Ceti feeds and GitHub.
+`--offline`, the only option, builds both pages without network access: the
+pages then show your roadmaps without the upstream data. Without it, TCW reads
+the public Tau Ceti feeds and GitHub. The script runs
+`tcw.py site --config PRIVATE_DIR/settings.json`.
 
 ## Daily publication with cron
 
@@ -91,14 +112,10 @@ Without it, TCW reads the public Tau Ceti feeds and GitHub.
 If the web server is another machine, append your synchronization command to
 the same line, for example `; unison PROFILE -batch`.
 
-## Without settings
-
-`python3 tcw.py public [--offline] [--output FILE]` builds the project-wide
-dashboard alone, by default in `docs/index.html`. `python3 tcw.py personal`
-builds the private view from `~/.config/tcw/settings.json`.
-
 ## Tests
 
 ```sh
 python3 -m unittest discover -s tests
 ```
+
+The tests use neither the network nor `~/.cache/tcw`.

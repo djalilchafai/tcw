@@ -121,7 +121,7 @@ def details_panel(entry):
     activity = detail["activity"]
     if activity and activity.get("total"):
         last = f' · last {dated(activity["last"][:10])}' if activity.get("last") else ""
-        parts.append(f'<p><strong>Library PRs</strong> {activity["total"]:,} ({activity.get("open") or 0} open){last}</p>')
+        parts.append(f'<p><strong>Library PRs</strong> {activity["total"]:,} ({escape(str(activity.get("open") or 0))} open){last}</p>')
     summary = "Status, layers and next steps"
     return f'<details class="rm-details"><summary>{summary}</summary>{"".join(parts)}</details>'
 
@@ -139,7 +139,7 @@ def recent_row(item):
             f'{link(url, title)}<span class="muted">{state}</span></li>')
 
 
-# What an open pull request waits for (keys from tcw.WAITING_LABELS): sentence, short form.
+# What an open pull request waits for (the keys of tcw.waiting_for): sentence, short form.
 WAITING = {
     "review": ("a review", "review"),
     "author": ("its author, after a review asked for changes", "author"),
@@ -154,9 +154,10 @@ VERDICTS = {"approve": "accepted", "changes needed": "need changes"}
 
 
 def queue_text(queue):
-    sentence, short = WAITING.get(queue["waiting"], (queue["waiting"], queue["waiting"]))
+    """Plain text, for tooltips."""
+    short = WAITING[queue["waiting"]][1]
     others = queue["total"] - 1
-    return (f'by its label it waits for {escape(short)}, like {others} other pull request{"" if others == 1 else "s"}, '
+    return (f'by its label it waits for {short}, like {others} other pull request{"" if others == 1 else "s"}, '
             f'{queue["older"]} of them older')
 
 
@@ -168,9 +169,10 @@ def verdict_groups(verdicts):
 
 
 def ai_text(verdicts):
+    """Plain text, for tooltips."""
     if not verdicts:
         return "No AI review verdict found."
-    parts = [f'{", ".join(escape(name) for name in names)} {verdict}' for verdict, names in verdict_groups(verdicts).items()]
+    parts = [f'{", ".join(names)} {verdict}' for verdict, names in verdict_groups(verdicts).items()]
     stale = "" if all(item["current"] for item in verdicts) else " The latest commit is not reviewed yet."
     return f'AI review: {"; ".join(parts)}.{stale}'
 
@@ -178,7 +180,7 @@ def ai_text(verdicts):
 def actual_wait(queue, verdicts):
     """What the pull request really waits for: its label, corrected by the AI verdicts."""
     if queue["waiting"] != "review" or not verdicts:
-        return WAITING.get(queue["waiting"], (queue["waiting"],))[0]
+        return WAITING[queue["waiting"]][0]
     if not all(item["current"] for item in verdicts):
         return "the AI review of its latest commit"
     needing = verdict_groups(verdicts).get("need changes")
@@ -202,12 +204,11 @@ def waiting_panel(entry):
         if not queue:
             continue
         number = submission["number"]
-        verdicts = submission.get("ai", [])
-        short = WAITING.get(queue["waiting"], (queue["waiting"],) * 2)[1]
-        text = queue_text(queue)
-        tip = escape(re.sub("<[^>]+>", "", f'{ai_text(verdicts)} {text[:1].upper()}{text[1:]}.'), quote=True)
+        verdicts = submission["ai"]
+        short = WAITING[queue["waiting"]][1]
+        tip = escape(f'{ai_text(verdicts)} {capitalized(queue_text(queue))}.', quote=True)
         lines.append(f'<p title="{tip}"><a href="{ROADMAP_PULLS}/{number}">#{number}</a> waits for '
-                     f'{actual_wait(queue, verdicts)} · {ai_short(verdicts)} · {queue["older"]} older waiting for {escape(short)}</p>')
+                     f'{actual_wait(queue, verdicts)} · {ai_short(verdicts)} · {queue["older"]} older waiting for {short}</p>')
     return f'<div class="rm-waiting">{"".join(lines)}</div>' if lines else ""
 
 
@@ -215,8 +216,8 @@ def proposal_row(item):
     queue = item.get("queue")
     waiting, tip = "", ""
     if queue:
-        sentence, short = WAITING.get(queue["waiting"], (queue["waiting"],) * 2)
-        waiting = f' · {escape(short)} · {queue["older"]} older'
+        sentence, short = WAITING[queue["waiting"]]
+        waiting = f' · {short} · {queue["older"]} older'
         tip = escape(f'Waits for {sentence}: {queue_text(queue)}', quote=True)
     return (f'<li><span class="recent-date">{dated(item["date"])}</span>'
             f'{link(item["url"], item["title"])}<span class="muted" title="{tip}">#{item["number"]}{waiting}</span></li>')
@@ -269,7 +270,7 @@ metadata, with what their label says they wait for and how many older ones wait 
 </section>"""
 
 
-def personal_card(entry, changes, private=True):
+def personal_card(entry, changes, private):
     submissions = entry["submissions"]
     label, color = STATUS[entry["status"]] if entry["status"] else PR_STATUS[submissions[0]["state"]]
     due = ""
@@ -313,7 +314,7 @@ def area_links(areas):
     return "".join(link(f"{PROJECT}/structure.html?area={quote(code)}", f"{label} roadmaps ↗") for code, label in areas)
 
 
-def personal_section(entries, changes, private=True, areas=()):
+def personal_section(entries, changes, private, areas):
     counts = Counter(entry["status"] for entry in entries if entry["status"])
     pr_counts = Counter(pr["state"] for entry in entries for pr in entry["submissions"])
     totals = " ".join(
@@ -326,7 +327,7 @@ def personal_section(entries, changes, private=True, areas=()):
     evidence = ""
     if pr_counts:
         live_prs = all(entry.get("prs_live") for entry in entries if entry["submissions"])
-        evidence = "PR states from GitHub" if live_prs else "PR states from your settings"
+        evidence = "PR states from GitHub" if live_prs else "Last known PR states, not refreshed"
         evidence = f'<span class="evidence">{evidence}</span>'
     private_pill = '<span class="pill neutral">Private view</span>' if private else ""
     return f"""<section id="personal" class="personal-section panel">
@@ -339,19 +340,17 @@ Layers vary in size and assessments can lag the code.</p>
 </section>"""
 
 
-def render(data, entries, changes, live, private=True, areas=(), recent=None):
+def render(data, entries, changes, live, private, areas, recent):
     """Show the roadmaps in entries first; a public page omits milestones, next actions and notes."""
-    personal = "" if entries is None else personal_section(entries, changes, private, areas)
-    personal_nav = "" if entries is None else '<a href="#personal">My roadmaps</a>'
     origin = "Tau Ceti's published feeds" if live else "a bundled snapshot of Tau Ceti's feeds"
     stamp = date.today().isoformat()
     updated_tip = escape(f'Page built {date.today():%d %b %Y} from {origin}: library {data["library_date"]}, '
                          f'roadmaps {data["roadmap_date"]}', quote=True)
-    library_tip = f'Library commit {data["library_commit"][:7]}'
-    roadmap_tip = (f'Roadmap commit {data["roadmap_commit"][:7]}, '
-                   f'assessed library {data["assessment_library_commit"][:7]}')
-    counts_feed = (f'<a href="{PROJECT}/data/library-counts.json" title="{library_tip}">library counts</a>')
-    roadmap_feed = (f'<a href="{PROJECT}/static/roadmap-completion.json" title="{roadmap_tip}">roadmap completion</a>')
+    library_tip = escape(f'Library commit {data["library_commit"][:7]}', quote=True)
+    roadmap_tip = escape(f'Roadmap commit {data["roadmap_commit"][:7]}, '
+                         f'assessed library {data["assessment_library_commit"][:7]}', quote=True)
+    counts_feed = f'<a href="{PROJECT}/data/library-counts.json" title="{library_tip}">library counts</a>'
+    roadmap_feed = f'<a href="{PROJECT}/static/roadmap-completion.json" title="{roadmap_tip}">roadmap completion</a>'
     css = Path(__file__).with_name("style.css").read_text(encoding="utf-8")
     return f"""<!doctype html>
 <html lang="en">
@@ -360,14 +359,14 @@ def render(data, entries, changes, live, private=True, areas=(), recent=None):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 {FAVICON_LINK}
-<title>Tau Ceti Watch{" · Personal" if entries is not None and private else ""}</title>
+<title>Tau Ceti Watch{" · Personal" if private else ""}</title>
 <style>{css}</style>
 </head>
 <body>
 <header class="site-header">
   <div class="shell header-layout">
     <a class="brand" href="#top"><span class="brand-icon" aria-hidden="true">τ</span> Tau Ceti Watch</a>
-    <nav aria-label="Dashboard"><a href="{PROJECT}/structure.html">Roadmaps</a>{personal_nav}</nav>
+    <nav aria-label="Dashboard"><a href="{PROJECT}/structure.html">Roadmaps</a><a href="#personal">My roadmaps</a></nav>
     <span class="updated" title="{updated_tip}">{dated(stamp)}</span>
     <a class="project-link" href="{GH}/TauCeti" aria-label="Tau Ceti on GitHub">Tau Ceti ↗</a>
     <a class="project-link repo-link" href="{REPO}" aria-label="TCW on GitHub">GitHub</a>
@@ -385,7 +384,7 @@ def render(data, entries, changes, live, private=True, areas=(), recent=None):
       <span class="symbol">τ</span><i class="orb cyan-orb"></i><i class="orb pink-orb"></i><i class="orb lime-orb"></i>
     </div>
   </section>
-{personal}
+{personal_section(entries, changes, private, areas)}
 {recent_section(recent)}
 </main>
 <footer class="shell site-footer">

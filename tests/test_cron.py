@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -21,7 +22,8 @@ class CronWrapperTests(unittest.TestCase):
             settings = private / "settings.json"
             settings.write_text((ROOT / "settings.example.json").read_text(encoding="utf-8"), encoding="utf-8")
             settings.chmod(0o600)
-            result = subprocess.run([str(SCRIPT), str(private), "--offline"], capture_output=True, text=True)
+            result = subprocess.run([str(SCRIPT), str(private), "--offline"], capture_output=True, text=True,
+                                    env=dict(os.environ, XDG_CACHE_HOME=work + "/cache"))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(result.stdout.startswith("TCW refresh "))
             output = private / json.loads(settings.read_text())["output_dir"] / "index.html"
