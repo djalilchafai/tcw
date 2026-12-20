@@ -108,7 +108,7 @@ a.pill:hover { border-color: var(--accent); color: var(--accent); }
 .rm-prs { display: flex; flex-wrap: wrap; gap: .25rem; }
 .rm-change { text-align: right; }
 .rm-extras, .rm-details, .rm-waiting { grid-column: 1 / -1; color: var(--muted); }
-.rm-waiting p { margin: .1rem 0; font-size: .8rem; cursor: help; }
+.rm-waiting p { margin: .1rem 0; font-size: 13px; cursor: help; }
 .rm-waiting a { color: var(--cyan); }
 .rm-details summary { cursor: pointer; font-size: .76rem; color: var(--muted); width: max-content; }
 .rm-details summary:hover { color: var(--text); }
@@ -151,6 +151,7 @@ a.pill:hover { border-color: var(--accent); color: var(--accent); }
 }
 /* On phones: the name and the sister sites, then the date, search and arrows. */
 @media (max-width: 480px) {
+  .brand { font-size: 14px; }
   .watch-sites { border-left: 0; padding-left: 0; }
   .watch-sites > * { padding: 4px 6px; }
   .header-layout::after { content: ""; order: 2; flex-basis: 100%; height: 0; }
