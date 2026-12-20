@@ -32,7 +32,11 @@ nav a, .project-link { color: var(--muted); font-size: .88rem; font-weight: 650;
 .updated { margin-left: auto; color: var(--muted); font-size: .8rem; white-space: nowrap; cursor: help; }
 .project-link { margin-left: auto; }
 .updated + .project-link { margin-left: 0; }
-.project-link + .repo-link { margin-left: 0; }
+.project-link + .repo-link, .watch-sites + .repo-link { margin-left: 0; }
+.watch-sites { color: var(--muted); font-size: .88rem; white-space: nowrap; }
+.watch-sites a { color: inherit; font-weight: 650; }
+.watch-sites a:hover { color: var(--text); }
+.watch-sites strong { color: var(--text); font-weight: 720; }
 .hero {
   position: relative; overflow: hidden; isolation: isolate; display: flex; align-items: center;
   min-height: 0; margin-block: .75rem; padding: .8rem clamp(1rem, 3vw, 1.6rem);

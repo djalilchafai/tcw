@@ -16,7 +16,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from urllib.request import Request, urlopen
 
-from dashboard import PROJECT, RECENT_DAYS, render
+from dashboard import PROJECT, RECENT_DAYS, render, watch_sites
 
 ROOT = Path(__file__).resolve().parent
 LIBRARY_FEED = f"{PROJECT}/data/library-counts.json"
@@ -550,7 +550,9 @@ def site_job(config, settings, offline):
     snapshot, report = read_public_data(not offline)
     last_known_states(entries)
     changes, recent, failed = (None, None, []) if offline else refresh(entries, areas, report, date.today())
-    pages = [(path, render(snapshot, entries, changes, not offline, path == personal, areas, recent))
+    # Only the public page, published next to its sister sites, links to them.
+    pages = [(path, render(snapshot, entries, changes, not offline, path == personal, areas, recent,
+                           "" if path == personal else watch_sites(public.parent)))
              for path in (personal, public)]
     for path, page in pages:
         write_page(path, page, 0o600 if path == personal else 0o644)

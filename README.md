@@ -45,7 +45,7 @@ site/
 
 | Key | Meaning |
 | --- | --- |
-| `output_dir` | Public directory for `index.html`. A relative path is resolved from the settings file's directory, for example `../htdocs/tcw`. |
+| `output_dir` | Public directory for `index.html`. A relative path is resolved from the settings file's directory, for example `../htdocs/tcw`. When the sister watch sites [AIM](https://github.com/djalilchafai/aim) or [AMW](https://github.com/djalilchafai/amw) are published next to it (`../aim/index.html`, `../amw/index.html`), the public page links to them. |
 | `areas` | Optional map of arXiv codes to labels, for example `{"math.PR": "Probability"}`, linked to the filtered Tau Ceti roadmap board. |
 | `roadmaps` | The roadmaps you follow, described below. |
 

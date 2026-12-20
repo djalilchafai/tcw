@@ -25,6 +25,10 @@ RECENT_DAYS = 14
 RECENT_PREVIEW = 3
 STALE_DAYS = 30
 PROPOSALS = "https://github.com/TauCetiProject/TauCetiRoadmap/pulls"
+# Sister watch sites, linked from the header when they are published next to
+# this one (same parent directory); nothing is shown when none is found.
+WATCH_SITES = (("aim", "AIM", "AI & Maths Watch"), ("amw", "AMW", "arXiv Math Watch"),
+               ("tcw", "TCW", "Tau Ceti Watch"))
 STATUS = {
     "planned": ("Planned", "neutral"),
     "in_progress": ("In progress", "cyan"),
@@ -340,7 +344,19 @@ Layers vary in size and assessments can lag the code.</p>
 </section>"""
 
 
-def render(data, entries, changes, live, private, areas, recent):
+def watch_sites(output_dir):
+    """Links to the sister sites found next to output_dir, from a page at its top."""
+    found = {name for name, _, _ in WATCH_SITES
+             if name != "tcw" and (output_dir.parent / name / "index.html").is_file()}
+    if not found:
+        return ""
+    links = [(f'<strong title="{escape(title)}">{label}</strong>' if name == "tcw"
+              else f'<a href="../{name}/" title="{escape(title)}">{label}</a>')
+             for name, label, title in WATCH_SITES if name == "tcw" or name in found]
+    return '<span class="watch-sites">' + " · ".join(links) + "</span>\n    "
+
+
+def render(data, entries, changes, live, private, areas, recent, sites=""):
     """Show the roadmaps in entries first; a public page omits milestones, next actions and notes."""
     origin = "Tau Ceti's published feeds" if live else "a bundled snapshot of Tau Ceti's feeds"
     stamp = date.today().isoformat()
@@ -369,7 +385,7 @@ def render(data, entries, changes, live, private, areas, recent):
     <nav aria-label="Dashboard"><a href="{PROJECT}/structure.html">Roadmaps</a><a href="#personal">My roadmaps</a></nav>
     <span class="updated" title="{updated_tip}">{dated(stamp)}</span>
     <a class="project-link" href="{GH}/TauCeti" aria-label="Tau Ceti on GitHub">Tau Ceti ↗</a>
-    <a class="project-link repo-link" href="{REPO}" aria-label="TCW on GitHub">GitHub</a>
+    {sites}<a class="project-link repo-link" href="{REPO}" aria-label="TCW on GitHub">GitHub</a>
   </div>
 </header>
 <main id="top" class="shell">
