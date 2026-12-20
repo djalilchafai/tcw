@@ -11,6 +11,9 @@ changes, and how many older pull requests wait for the same thing. A section the
 lists, in each of your categories, the roadmaps merged in the last 14 days and
 the roadmaps waiting in open pull requests, whatever their age.
 
+AIM, AMW and TCW, three sister watch sites, are presented in
+[this blog post](https://djalil.chafai.net/blog/2026/12/20/aim-amw-tcw/).
+
 ![TCW dashboard built offline from the fictional example settings](docs/screenshot.png)
 
 TCW requires Python 3.11 or later on a Unix-like system and uses only the
