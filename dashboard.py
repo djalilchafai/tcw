@@ -2,7 +2,7 @@
 
 import base64
 from collections import Counter
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from html import escape
 import re
 from pathlib import Path
@@ -53,7 +53,13 @@ def link(url, label, css=""):
 
 def dated(day):
     value = date.fromisoformat(day)
-    return f'<time datetime="{value.isoformat()}">{value:%d %b %Y}</time>'
+    return f'<time datetime="{value.isoformat()}">{value.day} {value:%b %Y}</time>'
+
+
+def generation_line():
+    """The last line of the footer, as in AIM and AMW: source code and generation time."""
+    now = datetime.now().astimezone()
+    return f'<a href="{REPO}">Source code on GitHub</a> · Generated on {now.day} {now:%b %Y · %H:%M %Z}'
 
 
 def upstream_url(path):
@@ -371,23 +377,24 @@ SEARCH_SCRIPT = """(() => {
 
 
 def site_tools(up, previous=None, following=None, prefix=""):
-    """Search, then previous and next edition and all editions (up: its link; None on the
-    listing itself; False: no archives). The same in AIM and AMW."""
-    links, up_link = [], ""
+    """Search, then all editions (up: its link; None on the listing itself, with greyed
+    arrows that keep every button in place; False: no archives), previous and next
+    edition. The same in AIM and AMW."""
+    links = []
     if up is None:
-        up_link = '<span class="nav-arrow" aria-current="page" title="All editions">▲</span>'
+        links.append('<span class="nav-arrow" aria-current="page" title="All editions">▲</span>')
     elif up:
-        up_link = f'<a class="nav-arrow" href="{up}" aria-label="All editions" title="All editions">▲</a>'
-        for neighbor, label, triangle, relation in ((previous, "Previous edition", "◀", "prev"),
-                                                    (following, "Next edition", "▶", "next")):
-            if neighbor:
-                links.append(f'<a class="nav-arrow" href="{prefix}{neighbor}.html" rel="{relation}" '
-                             f'aria-label="{label}" title="{label}">{triangle}</a>')
-            else:
-                links.append(f'<span class="nav-arrow" aria-disabled="true" '
-                             f'aria-label="{label} unavailable" title="{label} unavailable">{triangle}</span>')
+        links.append(f'<a class="nav-arrow" href="{up}" aria-label="All editions" title="All editions">▲</a>')
+    for neighbor, label, triangle, relation in ((previous, "Previous edition", "◀", "prev"),
+                                                (following, "Next edition", "▶", "next")):
+        if links and neighbor:
+            links.append(f'<a class="nav-arrow" href="{prefix}{neighbor}.html" rel="{relation}" '
+                         f'aria-label="{label}" title="{label}">{triangle}</a>')
+        elif links:
+            links.append(f'<span class="nav-arrow" aria-disabled="true" '
+                         f'aria-label="{label} unavailable" title="{label} unavailable">{triangle}</span>')
     pager = ('<span class="edition-pager" role="group" aria-label="Browse editions">' + "".join(links)
-             + up_link + "</span>") if up_link else ""
+             + "</span>") if links else ""
     return ('<div class="site-tools"><div class="site-search" hidden><input type="search" '
             'aria-label="Find in this page" placeholder="Roadmap, area or pull request…"></div>'
             f'{pager}</div><script>{SEARCH_SCRIPT}</script>')
@@ -434,7 +441,10 @@ def listing(days, tools, sites):
     <ul class="archive-list">{items}</ul>
   </section>
 </main>
-<footer class="shell site-footer"><a href="{REPO}">Source code on GitHub</a></footer>
+<footer class="shell site-footer">
+  Independent dashboard: each edition is the public page as published that day.<br>
+  {generation_line()}
+</footer>
 </body>
 </html>
 """
@@ -481,7 +491,8 @@ def render(data, entries, changes, live, private, areas, recent, sites="", tools
 {recent_section(recent)}
 </main>
 <footer class="shell site-footer">
-  Data from Tau Ceti: {counts_feed} · {roadmap_feed} · Independent dashboard · <a href="{REPO}">Source code on GitHub</a>
+  Data from Tau Ceti: {counts_feed} · {roadmap_feed} · Independent dashboard<br>
+  {generation_line()}
 </footer>
 </body>
 </html>

@@ -27,7 +27,7 @@ a:hover { color: white; }
   display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: .55rem;
   background: var(--cyan); color: #0b2730; font: bold 1.5rem/1 Georgia, serif;
 }
-.updated { margin-left: 1rem; color: var(--muted); font-size: .88rem; white-space: nowrap; cursor: help; }
+.updated { margin-left: 1rem; color: var(--muted); font-size: 13px; white-space: nowrap; cursor: help; }
 /* Header, as in AIM and AMW: name and date; search, all editions, previous and next;
    the sister sites. The tools and the sister sites have the same size and place on
    the three sites, so that the mouse need not move from one site to the next. */
@@ -141,7 +141,7 @@ a.pill:hover { border-color: var(--accent); color: var(--accent); }
 .rm-extras p strong { color: var(--text); }
 .checklist ul { list-style: none; padding: 0; margin: 0 0 .2rem; display: flex; flex-wrap: wrap; gap: 0 1rem; }
 .rm-extras .notes { white-space: pre-wrap; }
-.site-footer { margin-block: .5rem 1.5rem; padding-top: .6rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .76rem; }
+.site-footer { margin-block: .5rem 1.5rem; padding-top: .6rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 @media (max-width: 820px) {
   .roadmap-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .rm-change { text-align: left; }
