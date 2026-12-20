@@ -390,15 +390,9 @@ def render(data, entries, changes, live, private, areas, recent, sites=""):
 </header>
 <main id="top" class="shell">
   <section class="hero">
-    <div class="hero-copy">
-      <p class="eyebrow"><span></span> Lean 4 · Mathlib</p>
-      <h1>Tau Ceti <em>Watch</em></h1>
-      <p class="intro">Follow the formal mathematics library and its human-curated roadmaps.</p>
-    </div>
-    <div class="hero-art" aria-hidden="true"><div class="orbit orbit-one"></div>
-      <div class="orbit orbit-two"></div><div class="orbit orbit-three"></div>
-      <span class="symbol">τ</span><i class="orb cyan-orb"></i><i class="orb pink-orb"></i><i class="orb lime-orb"></i>
-    </div>
+    <h1 class="sr-only">Tau Ceti Watch</h1>
+    <p class="eyebrow"><span></span> Lean 4 · Mathlib</p>
+    <p class="intro">Follow the formal mathematics library and its human-curated roadmaps.</p>
   </section>
 {personal_section(entries, changes, private, areas)}
 {recent_section(recent)}
