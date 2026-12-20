@@ -8,16 +8,18 @@ import re
 from pathlib import Path
 from urllib.parse import quote
 
-def favicon_link():
-    """Embed favicon.png in each page so archives need no extra file."""
+def favicon():
+    """favicon.png embedded in each page, so that archives need no extra file."""
     path = Path(__file__).with_name("favicon.png")
     if not path.is_file():
         return ""
-    data = base64.b64encode(path.read_bytes()).decode("ascii")
-    return f'<link rel="icon" type="image/png" href="data:image/png;base64,{data}">'
+    return "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode("ascii")
 
 
-FAVICON_LINK = favicon_link()
+FAVICON = favicon()
+FAVICON_LINK = f'<link rel="icon" type="image/png" href="{FAVICON}">' if FAVICON else ""
+# The same picture before the name of the site, as in AIM, AMW and TCW.
+BRAND_ICON = f'<img class="brand-icon" src="{FAVICON}" alt="" width="24" height="24">' if FAVICON else ""
 PROJECT = "https://taucetiproject.org"
 GH = "https://github.com/TauCetiProject"
 REPO = "https://github.com/djalilchafai/tcw"
@@ -408,11 +410,17 @@ def navigation(tools, sites):
     return f"<!-- navigation -->{tools}\n    {sites}<!-- /navigation -->"
 
 
-def refresh(page, tools, sites):
-    """An archived page with the current style, tools and sister sites."""
+def restyle(page):
+    """A saved page with the current style and site name (its icon included)."""
     css = Path(__file__).with_name("style.css").read_text(encoding="utf-8")
     page = re.sub(r"<style>.*?</style>", lambda _: f"<style>{css}</style>", page, count=1, flags=re.S)
-    return NAVIGATION.sub(lambda _: navigation(tools, sites), page, count=1)
+    return re.sub(r'(<a class="brand" href="[^"]*">).*?(</a>)',
+                  lambda match: match[1] + BRAND_ICON + "Tau Ceti Watch" + match[2], page, count=1, flags=re.S)
+
+
+def refresh(page, tools, sites):
+    """An archived page with the current style, site name, tools and sister sites."""
+    return NAVIGATION.sub(lambda _: navigation(tools, sites), restyle(page), count=1)
 
 
 def listing(days, tools, sites):
@@ -432,7 +440,7 @@ def listing(days, tools, sites):
 <body>
 <header class="site-header">
   <div class="shell header-layout">
-    <a class="brand" href="../"><span class="brand-icon" aria-hidden="true">τ</span> Tau Ceti Watch</a>
+    <a class="brand" href="../">{BRAND_ICON}Tau Ceti Watch</a>
     {navigation(tools, sites)}
   </div>
 </header>
@@ -475,7 +483,7 @@ def render(data, entries, changes, live, private, areas, recent, sites="", tools
 <body>
 <header class="site-header">
   <div class="shell header-layout">
-    <a class="brand" href="{home}"><span class="brand-icon" aria-hidden="true">τ</span> Tau Ceti Watch</a>
+    <a class="brand" href="{home}">{BRAND_ICON}Tau Ceti Watch</a>
     <span class="updated" title="{updated_tip}">{dated(stamp)}</span>
     {navigation(tools, sites)}
   </div>
