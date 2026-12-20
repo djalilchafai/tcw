@@ -350,10 +350,10 @@ def watch_sites(output_dir):
              if name != "tcw" and (output_dir.parent / name / "index.html").is_file()}
     if not found:
         return ""
-    links = [(f'<strong title="{escape(title)}">{label}</strong>' if name == "tcw"
+    links = [(f'<span aria-current="page" title="{escape(title)}">{label}</span>' if name == "tcw"
               else f'<a href="../{name}/" title="{escape(title)}">{label}</a>')
              for name, label, title in WATCH_SITES if name == "tcw" or name in found]
-    return '<span class="watch-sites">' + " · ".join(links) + "</span>\n    "
+    return '<div class="watch-sites">' + "".join(links) + "</div>"
 
 
 def render(data, entries, changes, live, private, areas, recent, sites=""):
@@ -382,10 +382,11 @@ def render(data, entries, changes, live, private, areas, recent, sites=""):
 <header class="site-header">
   <div class="shell header-layout">
     <a class="brand" href="#top"><span class="brand-icon" aria-hidden="true">τ</span> Tau Ceti Watch</a>
-    <nav aria-label="Dashboard"><a href="{PROJECT}/structure.html">Roadmaps</a><a href="#personal">My roadmaps</a></nav>
     <span class="updated" title="{updated_tip}">{dated(stamp)}</span>
-    <a class="project-link" href="{GH}/TauCeti" aria-label="Tau Ceti on GitHub">Tau Ceti ↗</a>
-    {sites}<a class="project-link repo-link" href="{REPO}" aria-label="TCW on GitHub">GitHub</a>
+    <nav aria-label="Dashboard"><a href="{PROJECT}/structure.html">Roadmaps</a><a href="#personal">My roadmaps</a>
+      <a class="project-link" href="{GH}/TauCeti" aria-label="Tau Ceti on GitHub">Tau Ceti ↗</a>
+      <a class="project-link repo-link" href="{REPO}" aria-label="TCW on GitHub">GitHub</a></nav>
+    {sites}
   </div>
 </header>
 <main id="top" class="shell">

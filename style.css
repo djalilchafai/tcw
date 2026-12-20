@@ -20,23 +20,25 @@ a:hover { color: white; }
 :focus-visible { outline: 2px solid var(--lime); outline-offset: 4px; }
 .shell { width: min(1190px, calc(100% - 3rem)); margin-inline: auto; }
 .site-header { border-bottom: 1px solid var(--line); }
-.header-layout { min-height: 50px; display: flex; align-items: center; gap: clamp(1.25rem, 3vw, 3rem); }
+.header-layout { min-height: 56px; display: flex; align-items: center; gap: clamp(1.25rem, 3vw, 3rem); }
 .header-layout a { text-decoration: none; }
 .brand { color: var(--text); font-weight: 720; display: flex; align-items: center; gap: .65rem; }
 .brand-icon {
   display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: .55rem;
   background: var(--cyan); color: #0b2730; font: bold 1.5rem/1 Georgia, serif;
 }
-nav { display: flex; flex-wrap: wrap; gap: 1.5rem; }
+nav { display: flex; flex-wrap: wrap; align-items: center; gap: 1.5rem; margin-left: auto; }
 nav a, .project-link { color: var(--muted); font-size: .88rem; font-weight: 650; }
-.updated { margin-left: auto; color: var(--muted); font-size: .8rem; white-space: nowrap; cursor: help; }
-.project-link { margin-left: auto; }
-.updated + .project-link { margin-left: 0; }
-.project-link + .repo-link, .watch-sites + .repo-link { margin-left: 0; }
-.watch-sites { color: var(--muted); font-size: .88rem; white-space: nowrap; }
-.watch-sites a { color: inherit; font-weight: 650; }
-.watch-sites a:hover { color: var(--text); }
-.watch-sites strong { color: var(--text); font-weight: 720; }
+.updated { color: var(--muted); font-size: .88rem; white-space: nowrap; cursor: help; }
+/* Sister sites: same width, height and font in AIM, AMW and TCW, so that each
+   label stays under the mouse from one site to the next. */
+html { scrollbar-gutter: stable; }
+.watch-sites { display: flex; align-items: center; gap: 2px; margin: 14px 0 0; align-self: flex-start;
+               padding-left: 12px; border-left: 1px solid var(--line); font: 500 14px/20px system-ui, sans-serif;
+               letter-spacing: 0; white-space: nowrap; }
+.watch-sites > * { padding: 4px 8px; border-radius: 5px; color: var(--muted); }
+.watch-sites a:hover { background: rgba(255, 255, 255, .08); color: var(--text); }
+.watch-sites [aria-current] { background: rgba(255, 255, 255, .12); color: var(--text); }
 .hero {
   position: relative; overflow: hidden; isolation: isolate; display: flex; align-items: center;
   min-height: 0; margin-block: .75rem; padding: .8rem clamp(1rem, 3vw, 1.6rem);
@@ -144,10 +146,13 @@ a.pill:hover { border-color: var(--accent); color: var(--accent); }
   .roadmap-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .rm-change { text-align: left; }
 }
+@media (max-width: 720px) {
+  .header-layout { padding-bottom: .6rem; flex-wrap: wrap; gap: .45rem .8rem; }
+  nav { order: 2; width: 100%; gap: 1rem; margin-left: 0; }
+  .watch-sites { order: 1; margin-left: auto; }
+}
 @media (max-width: 590px) {
   .shell { width: calc(100% - 1.5rem); }
-  .header-layout { padding-block: .6rem; flex-wrap: wrap; gap: .45rem .8rem; }
-  nav { order: 2; width: 100%; gap: 1rem; }
   .roadmap-row { grid-template-columns: 1fr; gap: .2rem; }
   .recent-list li { grid-template-columns: auto minmax(0, 1fr); }
   .recent-list li > a:not(.category) { grid-column: 1 / -1; }

@@ -363,15 +363,15 @@ class SiteTests(unittest.TestCase):
 
     def test_sister_sites_are_linked_from_the_public_page_only_when_found(self):
         self.assertEqual(self.site("--offline"), (0, ""))
-        self.assertNotIn('<span class="watch-sites"', self.page())
+        self.assertNotIn('<div class="watch-sites"', self.page())
         sister = self.public.parent.parent / "aim" / "index.html"
         sister.parent.mkdir()
         sister.write_text("")
         self.assertEqual(self.site("--offline"), (0, ""))
         self.assertIn('<a href="../aim/" title="AI &amp; Maths Watch">AIM</a>', self.page())
-        self.assertIn('<strong title="Tau Ceti Watch">TCW</strong>', self.page())
+        self.assertIn('<span aria-current="page" title="Tau Ceti Watch">TCW</span>', self.page())
         self.assertNotIn("../amw/", self.page())
-        self.assertNotIn('<span class="watch-sites"', self.personal.read_text(encoding="utf-8"))
+        self.assertNotIn('<div class="watch-sites"', self.personal.read_text(encoding="utf-8"))
 
     def test_complete_live_run_returns_0(self):
         self.assertEqual(self.site(), (0, ""))
