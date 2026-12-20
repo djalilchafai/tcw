@@ -373,6 +373,25 @@ class SiteTests(unittest.TestCase):
         self.assertNotIn("../amw/", self.page())
         self.assertNotIn('<div class="watch-sites"', self.personal.read_text(encoding="utf-8"))
 
+    def test_each_run_saves_the_edition_of_the_day_and_links_the_older_ones(self):
+        archives = self.public.parent / "archives"
+        archives.mkdir(parents=True)
+        self.assertEqual(self.site("--offline"), (0, ""))
+        today = tcw.date.today().isoformat()
+        old = (archives / f"{today}.html").read_text(encoding="utf-8")
+        self.assertIn('href="./" aria-label="All editions"', old)
+        self.assertIn('title="Previous edition unavailable">◀', old)
+        self.assertIn('placeholder="Roadmap, area or pull request…"', self.page())
+        self.assertIn(f'href="{today}.html"', (archives / "index.html").read_text(encoding="utf-8"))
+        self.assertNotIn("<span class=\"edition-pager\"", self.personal.read_text(encoding="utf-8"))
+        # The same edition, saved again under an earlier date, gains a link to today.
+        (archives / "2026-01-01.html").write_text(old, encoding="utf-8")
+        self.assertEqual(self.site("--offline"), (0, ""))
+        earlier = (archives / "2026-01-01.html").read_text(encoding="utf-8")
+        self.assertIn(f'href="{today}.html" rel="next"', earlier)
+        self.assertIn('href="2026-01-01.html" rel="prev"', (archives / f"{today}.html").read_text(encoding="utf-8"))
+        self.assertIn('href="archives/2026-01-01.html" rel="prev"', self.page())
+
     def test_complete_live_run_returns_0(self):
         self.assertEqual(self.site(), (0, ""))
         page = self.page()
@@ -458,7 +477,8 @@ class SiteTests(unittest.TestCase):
         self.proposals["return_value"][0]["title"] = HOSTILE
         self.assertEqual(self.site(), (0, ""))
         for path in (self.public, self.personal):
-            page = path.read_text(encoding="utf-8")
+            from dashboard import SEARCH_SCRIPT
+            page = path.read_text(encoding="utf-8").replace(f"<script>{SEARCH_SCRIPT}</script>", "")
             for raw in ("<script", "<i>", "<b>", "<u>", "&amp;lt;", "&amp;amp;", "&amp;quot;"):
                 self.assertNotIn(raw, page)
             self.assertIn("#4 &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; · Merged", page)

@@ -344,19 +344,103 @@ Layers vary in size and assessments can lag the code.</p>
 </section>"""
 
 
-def watch_sites(output_dir):
-    """Links to the sister sites found next to output_dir, from a page at its top."""
+def watch_sites(output_dir, prefix="../"):
+    """Links to the sister sites found next to output_dir; prefix leads from a page to its parent."""
     found = {name for name, _, _ in WATCH_SITES
              if name != "tcw" and (output_dir.parent / name / "index.html").is_file()}
     if not found:
         return ""
     links = [(f'<span aria-current="page" title="{escape(title)}">{label}</span>' if name == "tcw"
-              else f'<a href="../{name}/" title="{escape(title)}">{label}</a>')
+              else f'<a href="{prefix}{name}/" title="{escape(title)}">{label}</a>')
              for name, label, title in WATCH_SITES if name == "tcw" or name in found]
     return '<div class="watch-sites">' + "".join(links) + "</div>"
 
 
-def render(data, entries, changes, live, private, areas, recent, sites=""):
+SEARCH_SCRIPT = """(() => {
+  const box = document.querySelector('.site-search');
+  const fold = text => text.normalize('NFD').replace(/\\p{M}/gu, '').toLowerCase();
+  box.hidden = false;
+  box.querySelector('input').addEventListener('input', event => {
+    const terms = fold(event.target.value).split(/\\s+/).filter(Boolean);
+    for (const item of document.querySelectorAll('main article.roadmap-row, main .recent-list > li, main .archive-list > li'))
+      item.hidden = !terms.every(term => fold(item.textContent).includes(term));
+    for (const group of document.querySelectorAll('main details.recent-group'))
+      if (terms.length) group.open = Boolean(group.querySelector('.recent-list > li:not([hidden])'));
+  });
+})();"""
+
+
+def site_tools(up, previous=None, following=None, prefix=""):
+    """Search, then previous and next edition and all editions (up: its link; None on the
+    listing itself; False: no archives). The same in AIM and AMW."""
+    links, up_link = [], ""
+    if up is None:
+        up_link = '<span class="nav-arrow" aria-current="page" title="All editions">▲</span>'
+    elif up:
+        up_link = f'<a class="nav-arrow" href="{up}" aria-label="All editions" title="All editions">▲</a>'
+        for neighbor, label, triangle, relation in ((previous, "Previous edition", "◀", "prev"),
+                                                    (following, "Next edition", "▶", "next")):
+            if neighbor:
+                links.append(f'<a class="nav-arrow" href="{prefix}{neighbor}.html" rel="{relation}" '
+                             f'aria-label="{label}" title="{label}">{triangle}</a>')
+            else:
+                links.append(f'<span class="nav-arrow" aria-disabled="true" '
+                             f'aria-label="{label} unavailable" title="{label} unavailable">{triangle}</span>')
+    pager = ('<span class="edition-pager" role="group" aria-label="Browse editions">' + "".join(links)
+             + up_link + "</span>") if up_link else ""
+    return ('<div class="site-tools"><div class="site-search" hidden><input type="search" '
+            'aria-label="Find in this page" placeholder="Roadmap, area or pull request…"></div>'
+            f'{pager}</div><script>{SEARCH_SCRIPT}</script>')
+
+
+NAVIGATION = re.compile(r"<!-- navigation -->.*?<!-- /navigation -->", re.S)
+
+
+def navigation(tools, sites):
+    """The part of the header that every run rebuilds in the archives: tools and sister sites."""
+    return f"<!-- navigation -->{tools}\n    {sites}<!-- /navigation -->"
+
+
+def refresh(page, tools, sites):
+    """An archived page with the current style, tools and sister sites."""
+    css = Path(__file__).with_name("style.css").read_text(encoding="utf-8")
+    page = re.sub(r"<style>.*?</style>", lambda _: f"<style>{css}</style>", page, count=1, flags=re.S)
+    return NAVIGATION.sub(lambda _: navigation(tools, sites), page, count=1)
+
+
+def listing(days, tools, sites):
+    """archives/index.html: every saved edition, latest first."""
+    css = Path(__file__).with_name("style.css").read_text(encoding="utf-8")
+    items = "".join(f'<li><a href="{day}.html">{dated(day)}</a></li>' for day in days)
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+{FAVICON_LINK}
+<title>Tau Ceti Watch · Archives</title>
+<style>{css}</style>
+</head>
+<body>
+<header class="site-header">
+  <div class="shell header-layout">
+    <a class="brand" href="../"><span class="brand-icon" aria-hidden="true">τ</span> Tau Ceti Watch</a>
+    {navigation(tools, sites)}
+  </div>
+</header>
+<main id="top" class="shell">
+  <section class="panel archive-section"><div class="panel-top"><h2>All editions</h2></div>
+    <ul class="archive-list">{items}</ul>
+  </section>
+</main>
+<footer class="shell site-footer"><a href="{REPO}">Source code on GitHub</a></footer>
+</body>
+</html>
+"""
+
+
+def render(data, entries, changes, live, private, areas, recent, sites="", tools="", home="#top"):
     """Show the roadmaps in entries first; a public page omits milestones, next actions and notes."""
     origin = "Tau Ceti's published feeds" if live else "a bundled snapshot of Tau Ceti's feeds"
     stamp = date.today().isoformat()
@@ -381,18 +465,17 @@ def render(data, entries, changes, live, private, areas, recent, sites=""):
 <body>
 <header class="site-header">
   <div class="shell header-layout">
-    <a class="brand" href="#top"><span class="brand-icon" aria-hidden="true">τ</span> Tau Ceti Watch</a>
+    <a class="brand" href="{home}"><span class="brand-icon" aria-hidden="true">τ</span> Tau Ceti Watch</a>
     <span class="updated" title="{updated_tip}">{dated(stamp)}</span>
-    <nav aria-label="Dashboard"><a href="{PROJECT}/structure.html">Roadmaps</a><a href="#personal">My roadmaps</a>
-      <a class="project-link" href="{GH}/TauCeti" aria-label="Tau Ceti on GitHub">Tau Ceti ↗</a></nav>
-    {sites}
+    {navigation(tools, sites)}
   </div>
 </header>
 <main id="top" class="shell">
   <section class="hero">
     <h1 class="sr-only">Tau Ceti Watch</h1>
     <p class="eyebrow"><span></span> Lean 4 · Mathlib</p>
-    <p class="intro">Follow the formal mathematics library and its human-curated roadmaps.</p>
+    <p class="intro">Follow the <a href="{GH}/TauCeti">formal mathematics library</a> and its
+      human-curated <a href="{PROJECT}/structure.html">roadmaps</a>.</p>
   </section>
 {personal_section(entries, changes, private, areas)}
 {recent_section(recent)}

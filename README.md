@@ -35,11 +35,18 @@ and outside the published site. A typical web site layout is:
 ```text
 site/
 ├── htdocs/tcw/          public page, served at /tcw/
+│   └── archives/        one saved edition a day, and their list (index.html)
 └── tcw-private/         owner-only (0700)
     ├── settings.json    your roadmaps (0600)
     ├── personal.html    private view with milestones, next actions and notes
     └── cron.log         log of the last runs (0600)
 ```
+
+Each run also saves the public page as the edition of the day,
+`archives/YYYY-MM-DD.html` (a later run the same day replaces it), and brings the
+navigation of the older editions up to date. ▲ lists every edition, ◀ and ▶ lead
+to the previous and next one, and the search box filters the roadmaps and pull
+requests of the page, without any request.
 
 [`settings.example.json`](settings.example.json) is a fictional example.
 

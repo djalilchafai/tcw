@@ -14,9 +14,10 @@ import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from urllib.request import Request, urlopen
 
-from dashboard import PROJECT, RECENT_DAYS, render, watch_sites
+from dashboard import PROJECT, RECENT_DAYS, listing, refresh as refresh_archive, render, site_tools, watch_sites
 
 ROOT = Path(__file__).resolve().parent
 LIBRARY_FEED = f"{PROJECT}/data/library-counts.json"
@@ -550,12 +551,29 @@ def site_job(config, settings, offline):
     snapshot, report = read_public_data(not offline)
     last_known_states(entries)
     changes, recent, failed = (None, None, []) if offline else refresh(entries, areas, report, date.today())
-    # Only the public page, published next to its sister sites, links to them.
-    pages = [(path, render(snapshot, entries, changes, not offline, path == personal, areas, recent,
-                           "" if path == personal else watch_sites(public.parent)))
-             for path in (personal, public)]
-    for path, page in pages:
-        write_page(path, page, 0o600 if path == personal else 0o644)
+    # The public page is also saved as the edition of the day, in archives/ next to it;
+    # every run rebuilds the navigation of the older editions (their next edition).
+    # Only the public pages, published next to the sister sites, link to them.
+    site, today = public.parent, date.today().isoformat()
+    archives = site / "archives"
+    days = sorted({path.stem for path in archives.glob("*.html") if re.fullmatch(r"\d{4}-\d{2}-\d{2}", path.stem)}
+                  | {today}, reverse=True)
+    previous = days[1] if len(days) > 1 else None
+    top, deep = watch_sites(site, "../"), watch_sites(site, "../../")
+    page = partial(render, snapshot, entries, changes, not offline)
+    pages = [(personal, page(True, areas, recent, tools=site_tools(False))),
+             (public, page(False, areas, recent, top, site_tools("archives/", previous, prefix="archives/"))),
+             (archives / f"{today}.html", page(False, areas, recent, deep, site_tools("./", previous), home="../")),
+             (archives / "index.html", listing(days, site_tools(None), deep))]
+    for index, day in enumerate(days[1:], start=1):
+        path = archives / f"{day}.html"
+        older = days[index + 1] if index + 1 < len(days) else None
+        pages.append((path, refresh_archive(path.read_text(encoding="utf-8"),
+                                            site_tools("./", older, days[index - 1]), deep)))
+    for path, text in pages:
+        if path.is_file() and path.read_text(encoding="utf-8") == text:
+            continue
+        write_page(path, text, 0o600 if path == personal else 0o644)
         print(path)
     return 1 if failed else 0
 
