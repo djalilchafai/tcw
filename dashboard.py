@@ -384,8 +384,7 @@ def render(data, entries, changes, live, private, areas, recent, sites=""):
     <a class="brand" href="#top"><span class="brand-icon" aria-hidden="true">τ</span> Tau Ceti Watch</a>
     <span class="updated" title="{updated_tip}">{dated(stamp)}</span>
     <nav aria-label="Dashboard"><a href="{PROJECT}/structure.html">Roadmaps</a><a href="#personal">My roadmaps</a>
-      <a class="project-link" href="{GH}/TauCeti" aria-label="Tau Ceti on GitHub">Tau Ceti ↗</a>
-      <a class="project-link repo-link" href="{REPO}" aria-label="TCW on GitHub">GitHub</a></nav>
+      <a class="project-link" href="{GH}/TauCeti" aria-label="Tau Ceti on GitHub">Tau Ceti ↗</a></nav>
     {sites}
   </div>
 </header>
@@ -405,7 +404,7 @@ def render(data, entries, changes, live, private, areas, recent, sites=""):
 {recent_section(recent)}
 </main>
 <footer class="shell site-footer">
-  Data from Tau Ceti: {counts_feed} · {roadmap_feed} · Independent dashboard
+  Data from Tau Ceti: {counts_feed} · {roadmap_feed} · Independent dashboard · <a href="{REPO}">Source code on GitHub</a>
 </footer>
 </body>
 </html>
