@@ -108,6 +108,19 @@ def category_link(entry):
             f'aria-label="{tip}">{escape(code)}</a>')
 
 
+def links_note(entry):
+    """Whether the roadmap is core, and how many other roadmaps on main need it."""
+    if "core" not in entry:
+        return ""
+    needed_by = entry["needed_by"]
+    count = f"needed by {len(needed_by)} roadmap{'s' if len(needed_by) != 1 else ''}"
+    tip = ("Core area" if entry["core"] else "Not in a core area") + " · " + (
+        "needed by " + ", ".join(needed_by) if needed_by else "no other roadmap cites it in its needs")
+    tip = escape(tip, quote=True)
+    return (f'<span class="rm-links" title="{tip}" aria-label="{tip}">'
+            f'{"core" if entry["core"] else "not core"} · {count}</span>')
+
+
 def inline(text):
     """Escape upstream text and show its `code` spans."""
     return re.sub(r"`([^`]+)`", r"<code>\1</code>", escape(text))
@@ -315,7 +328,7 @@ def personal_card(entry, changes, private):
             extras += f'<p class="notes">{escape(entry["notes"])}</p>'
     extras = f'<div class="rm-extras">{extras}</div>' if extras else ""
     return f"""<article class="roadmap-row">
-<div class="rm-title"><h3>{title}</h3>{category_link(entry)}<span class="pill {color}">{label}</span>{due}</div>
+<div class="rm-title"><h3>{title}</h3>{category_link(entry)}{links_note(entry)}<span class="pill {color}">{label}</span>{due}</div>
 {formalization_note(entry)}
 <div class="rm-prs">{"".join(chips)}</div>
 {layer_change(entry["upstream"] if on_board else "", changes)}

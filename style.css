@@ -85,6 +85,7 @@ h2 { font-size: 1.1rem; letter-spacing: -.02em; margin: 0; }
 a.pill { text-decoration: none; }
 .category { color: var(--purple); font-size: .74rem; font-weight: 650; text-decoration: underline dotted; text-underline-offset: .2em; }
 .category:hover { color: white; text-decoration-style: solid; }
+.rm-links { color: var(--muted); font-size: .74rem; }
 a.pill:hover { border-color: var(--accent); color: var(--accent); }
 .roadmap-list { margin-top: .5rem; }
 .roadmap-row {

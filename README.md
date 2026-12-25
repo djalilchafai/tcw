@@ -2,8 +2,8 @@
 
 TCW builds a static dashboard for [Tau Ceti](https://github.com/TauCetiProject/TauCeti),
 a Lean 4 mathematics library downstream of Mathlib. It puts the roadmaps you
-follow first, with their formalization percentage, main arXiv category, PRs,
-latest layer change and, on demand, Tau Ceti's status summary, layers, next steps
+follow first, with their formalization percentage, main arXiv category, whether
+they are core and how many other roadmaps need them, PRs, latest layer change and, on demand, Tau Ceti's status summary, layers, next steps
 and library activity. Each open pull request of yours shows what it waits for: its
 status label (review, author, human approval, dependencies, scope check,
 maintainer hold), corrected by the latest AI review verdict for each roadmap it
@@ -25,7 +25,11 @@ of a roadmap not yet on `main`, and its category is the `topic` of its
 `metadata.toml`. What a pull request waits for comes from its labels, as
 described in TauCetiRoadmap's CONTRIBUTING.md; the queue has no official order,
 so TCW only counts the older pull requests. TCW keeps the clone small by pruning
-the objects of closed pull requests now and then.
+the objects of closed pull requests now and then. For each roadmap you follow, the clone
+also tells whether it is core (`core = true` in its `metadata.toml`) and which roadmaps on `main` need
+it: those whose `*Needs:*` lines or Dependencies blocks cite it by name with a section or a layer
+(`Name §1.2`, `Name Layer 2`), as Tau Ceti's README asks; a mention in prose does not count. The
+first run downloads the READMEs of all roadmaps (about 25 MB), later runs only those that changed.
 
 TCW is independent of the Tau Ceti project and released under the
 [MIT licence](LICENSE).

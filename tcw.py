@@ -440,6 +440,76 @@ def roadmap_proposals(cache, pulls, known):
     return sorted(proposals, key=lambda item: (item["date"], item["number"]), reverse=True)
 
 
+def read_blobs(cache, oids):
+    """Text of these blobs of main, fetching in one request those the blobless clone lacks."""
+    missing = {line[1:] for line in git("-C", str(cache), "rev-list", "--objects", "--missing=print",
+                                         "--no-walk", "main").splitlines() if line.startswith("?")}
+    wanted = sorted(set(oids))
+    lacking = [oid for oid in wanted if oid in missing]
+    for start in range(0, len(lacking), 500):
+        git("-C", str(cache), "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags",
+            "--no-write-fetch-head", "--filter=blob:none", "origin", *lacking[start:start + 500])
+    if not wanted:
+        return {}
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    output = subprocess.run(["git", "-C", str(cache), "cat-file", "--batch"], input="\n".join(wanted).encode() + b"\n",
+                            capture_output=True, timeout=300, env=env, check=True).stdout
+    texts, at = {}, 0
+    while at < len(output):
+        end = output.index(b"\n", at)
+        oid, kind, size = output[at:end].decode().split()
+        if kind != "blob":
+            raise ValueError(f"unexpected object {oid} of type {kind}")
+        start = end + 1
+        texts[oid] = output[start:start + int(size)].decode("utf-8", "replace")
+        at = start + int(size) + 1
+    return texts
+
+
+def needs_text(readme):
+    """The lines that state a roadmap's needs: its *Needs:* paragraphs and its Dependencies blocks."""
+    kept, block = [], None
+    for paragraph in re.split(r"\n\s*\n", readme):
+        if paragraph.startswith("#"):
+            block = paragraph.strip().lstrip("#").strip() == "Dependencies"
+            continue
+        if block or paragraph.lstrip().startswith("*Needs:*"):
+            kept.append(paragraph)
+    return "\n".join(kept)
+
+
+def roadmap_links(cache, entries):
+    """Mark each of my roadmaps core or not, and list the other roadmaps on main that need it.
+
+    Core comes from its metadata.toml; a roadmap needs mine when its *Needs:* lines or Dependencies
+    blocks cite mine by name and section or layer, as Tau Ceti's README asks (`Name §1.2`, `Name Layer 2`).
+    """
+    files = {}
+    for line in git("-C", str(cache), "ls-tree", "-r", "main", "--", "TauCetiRoadmap", "Completed").splitlines():
+        meta, path = line.split("\t", 1)
+        parts = path.split("/")
+        if len(parts) == 3 and parts[2] in ("README.md", "metadata.toml"):
+            files[(parts[1], parts[2])] = meta.split()[2]
+    mine = {roadmap_slug(entry["upstream"]) for entry in entries if entry["upstream"]}
+    oids = [oid for (slug, name), oid in files.items() if name == "README.md" or slug in mine]
+    texts = read_blobs(cache, oids)
+    cited = {slug: re.compile(rf"(?<![\w/]){re.escape(slug)}\s+(?:§|Layer\b)") for slug in mine}
+    needed_by = {slug: [] for slug in mine}
+    for (slug, name), oid in sorted(files.items()):
+        if name != "README.md":
+            continue
+        needs = needs_text(texts[oid])
+        for target, pattern in cited.items():
+            if target != slug and pattern.search(needs):
+                needed_by[target].append(slug)
+    for entry in entries:
+        slug = roadmap_slug(entry["upstream"]) if entry["upstream"] else None
+        if slug in mine and (slug, "README.md") in files:
+            meta = texts.get(files.get((slug, "metadata.toml")), "")
+            entry["core"] = bool(re.search(r"^core\s*=\s*true\s*$", meta, re.M))
+            entry["needed_by"] = needed_by[slug]
+
+
 def roadmap_news(entries, areas, progress, first, today):
     """My categories and their roadmaps merged recently; the open proposals are added afterwards."""
     categories = {entry["category"][0] for entry in entries if entry.get("category")} | {code for code, _ in areas}
@@ -483,6 +553,7 @@ def refresh(entries, areas, report, today):
         cache = cache_dir() / "TauCetiRoadmap.git"
         first = attempt("roadmap dates", in_clone, roadmap_first_dates, cache)
         if first is not None:
+            attempt("roadmap links", in_clone, roadmap_links, cache, entries)
             recent = attempt("recent roadmaps", roadmap_news, entries, areas, progress, first, today)
         if recent is not None and pulls is not None:
             recent["proposals"] = attempt("open proposals", in_clone, open_proposals, cache, entries, pulls, first)

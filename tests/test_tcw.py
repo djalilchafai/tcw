@@ -219,6 +219,51 @@ class TCWTests(unittest.TestCase):
             self.assertEqual([(item["number"], item["slugs"], item["topics"]) for item in found],
                              [(4, ["NoMeta"], []), (1, ["New"], ["math.PR"])])
 
+    def test_links_say_core_and_which_roadmaps_need_mine(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as work:
+            origin = Path(work) / "origin"
+            env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.org",
+                       GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.org")
+            def run(*args):
+                subprocess.run(["git", "-C", str(origin), *args], check=True, capture_output=True, env=env)
+            def write(path, text):
+                (origin / path).parent.mkdir(parents=True, exist_ok=True)
+                (origin / path).write_text(text)
+            origin.mkdir()
+            run("init", "-q", "-b", "main")
+            run("config", "uploadpack.allowFilter", "true")
+            run("config", "uploadpack.allowAnySHA1InWant", "true")
+            write("TauCetiRoadmap/Mine/README.md", "# Mine\n\n## Layer 1\n\n### 1.1 Base\n\nText é.\n")
+            write("TauCetiRoadmap/Mine/metadata.toml", 'topic = "math.PR"\ncore = true\n')
+            write("TauCetiRoadmap/Other/README.md", "# Other\n\nMine is close.\n")
+            write("TauCetiRoadmap/Other/metadata.toml", 'topic = "math.PR"\n')
+            write("TauCetiRoadmap/User/README.md",
+                  "# User\n\n### 2.1 X\n\n*Needs:* §1.1; Mine §1.1; Mathlib `x`.\n\n**Checks.**\n")
+            write("Completed/Done/README.md", "# Done\n\n### Dependencies\n\n§1 uses Mine Layer 1.\n\n## Layer 2\n")
+            write("TauCetiRoadmap/Prose/README.md", "# Prose\n\nMine §1.1 is cited in prose only.\n")
+            write("TauCetiRoadmap/Lone/README.md", "# Lone\n")
+            write("TauCetiRoadmap/Lone/metadata.toml", 'topic = "math.PR"\n')
+            run("add", "."); run("commit", "-q", "-m", "roadmaps")
+            cache = Path(work) / "cache" / "TauCetiRoadmap.git"
+            entries = [{"upstream": "TauCetiRoadmap/Mine"}, {"upstream": "TauCetiRoadmap/Lone"},
+                       {"upstream": "TauCetiRoadmap/Absent"}, {"upstream": ""}]
+            with patch.object(tcw, "ROADMAP_REPO", f"file://{origin}"):
+                tcw.roadmap_first_dates(cache)
+                tcw.roadmap_links(cache, entries)
+                # The second run finds every blob in the clone.
+                again = [{"upstream": "TauCetiRoadmap/Mine"}]
+                tcw.roadmap_links(cache, again)
+            self.assertEqual(entries[0], {"upstream": "TauCetiRoadmap/Mine", "core": True, "needed_by": ["Done", "User"]})
+            self.assertEqual(entries[1], {"upstream": "TauCetiRoadmap/Lone", "core": False, "needed_by": []})
+            self.assertNotIn("core", entries[2])
+            self.assertEqual(again[0]["needed_by"], ["Done", "User"])
+            from dashboard import links_note
+            self.assertIn("core · needed by 2 roadmaps", links_note(entries[0]))
+            self.assertIn("needed by Done, User", links_note(entries[0]))
+            self.assertIn("not core · needed by 0 roadmaps", links_note(entries[1]))
+            self.assertEqual(links_note(entries[2]), "")
+
     def test_recent_section_groups_by_category(self):
         from dashboard import recent_section
         item = {"id": "TauCetiRoadmap/New", "title": "new <topic>", "arxiv": "math.PR", "date": "2026-12-15",
@@ -323,6 +368,7 @@ class SiteTests(unittest.TestCase):
             f"{tcw.ISSUES_API}/5/comments?per_page=100&page=1": [],
         }
         self.first_dates = {"return_value": {"Topic": "2026-12-01"}}
+        self.links = {"side_effect": lambda cache, entries: entries[0].update(core=True, needed_by=["Other"])}
         self.proposals = {"return_value": [{"number": 6, "title": "Another roadmap", "date": "2026-12-06",
                                             "url": "https://github.com/x/6", "slugs": ["X"], "topics": ["math.PR"]}]}
 
@@ -340,6 +386,7 @@ class SiteTests(unittest.TestCase):
         with patch.object(tcw, "get_json", side_effect=answer), \
                 patch.object(tcw, "roadmap_first_dates", **self.first_dates), \
                 patch.object(tcw, "roadmap_proposals", **self.proposals), \
+                patch.object(tcw, "roadmap_links", **self.links), \
                 patch("sys.stdout", new=io.StringIO()), patch("sys.stderr", new=io.StringIO()) as errors:
             try:
                 return tcw.main(["site", "--config", str(settings), *options]), errors.getvalue()
@@ -400,6 +447,7 @@ class SiteTests(unittest.TestCase):
         self.assertIn("#5</a> waits for a review · no AI verdict", page)
         self.assertIn("Another roadmap", page)
         self.assertIn("<strong>100%</strong>", page)
+        self.assertIn("core · needed by 1 roadmap</span>", page)
 
     def test_each_unavailable_part_returns_1_and_still_writes_the_pages(self):
         cases = {
@@ -411,6 +459,7 @@ class SiteTests(unittest.TestCase):
                 {f"{tcw.ISSUES_API}/5/comments?per_page=100&page=1": OSError("HTTP Error 403: rate limit")}),
             "roadmap dates": lambda: self.first_dates.update(side_effect=subprocess.SubprocessError("git failed")),
             "open proposals": lambda: self.proposals.update(side_effect=subprocess.SubprocessError("git failed")),
+            "roadmap links": lambda: self.links.update(side_effect=subprocess.SubprocessError("git failed")),
         }
         for part, damage in cases.items():
             with self.subTest(part):
