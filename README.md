@@ -1,3 +1,5 @@
+> **Moved.** TCW now lives in [watch-sites](https://github.com/djalilchafai/watch-sites/tree/main/tcw), together with its sister sites, history included. This repository is archived and no longer updated.
+
 # TCW · Tau Ceti Watch
 
 TCW builds a static dashboard for [Tau Ceti](https://github.com/TauCetiProject/TauCeti),
